@@ -1,0 +1,93 @@
+import Foundation
+import Testing
+@testable import HDJanitorCore
+
+// These read the real disk, so they run only on request:
+//   HDJANITOR_BENCH=<folder> scripts/test.sh --filter RealScanTests
+//   HDJANITOR_REAL_SCAN=quick|home|disk scripts/test.sh --filter RealScanTests
+private let environment = ProcessInfo.processInfo.environment
+
+@Suite(.serialized)
+struct RealScanTests {
+    /// Timed with a clock that stops while the Mac sleeps, so a nap during a long run does not count.
+    private func seconds(_ work: () async throws -> Void) async rethrows -> Double {
+        let start = SuspendingClock.now
+        try await work()
+        let elapsed = (SuspendingClock.now - start).components
+        return Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+    }
+
+    @Test(.enabled(if: environment["HDJANITOR_BENCH"] != nil))
+    func walkIsFasterThanDu() async throws {
+        let path = realPath(NSString(string: environment["HDJANITOR_BENCH"] ?? "~").expandingTildeInPath)
+        var parallel = Subtree()
+        var serial = Subtree()
+        let parallelTime = await seconds { parallel = await walk(path, modified: 0, rules: WalkRules()) }
+        var serialRules = WalkRules()
+        serialRules.parallel = false
+        let serialTime = await seconds { serial = await walk(path, modified: 0, rules: serialRules) }
+
+        var kilobytes: Int64 = 0
+        let duTime = await seconds {
+            let du = Process()
+            du.executableURL = URL(filePath: "/usr/bin/du")
+            du.arguments = ["-skx", path]
+            let output = Pipe()
+            du.standardOutput = output
+            du.standardError = FileHandle.nullDevice
+            try? du.run()
+            let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            du.waitUntilExit()
+            kilobytes = Int64(text.prefix { $0.isNumber }) ?? -1
+        }
+        print("""
+            BENCH \(path)
+              parallel walk \(String(format: "%.2f", parallelTime)) s   \(parallel.size / 1024) KB
+              serial walk   \(String(format: "%.2f", serialTime)) s   \(serial.size / 1024) KB
+              du -skx       \(String(format: "%.2f", duTime)) s   \(kilobytes) KB
+            """)
+        #expect(parallelTime < duTime)
+    }
+
+    @Test(.enabled(if: environment["HDJANITOR_REAL_SCAN"] != nil))
+    func realScan() async throws {
+        var options = ScanOptions()
+        switch environment["HDJANITOR_REAL_SCAN"] {
+        case "home": options.scope = .home
+        case "disk": options.scope = .entireDisk
+        default: options.scope = .quick
+        }
+        if let days = environment["HDJANITOR_DAYS"].flatMap(Int.init) { options.unusedAfterDays = days }
+        let home = URL.homeDirectory
+        var result = ScanResult()
+        var timings: [String] = []
+        let time = try await seconds {
+            let start = SuspendingClock.now
+            for await event in try DiskScanner().scan(options) {
+                switch event {
+                case .finding(let finding): result.findings.append(finding)
+                case .note(let note): result.notes.append(note)
+                case .finished(let detector): timings.append("\(detector) \(SuspendingClock.now - start)")
+                default: break
+                }
+            }
+        }
+        let findings = result.findings.largestFirst()
+
+        print("REAL SCAN \(options.scope): \(findings.count) findings, \(result.notes.count) notes, \(String(format: "%.1f", time)) s  [\(timings.joined(separator: ", "))]")
+        for finding in findings.prefix(25) {
+            print(String(format: "  %10d KB  %@  %@  %@%@  %@", finding.size / 1024, finding.category.rawValue,
+                         finding.risk.rawValue, finding.needsAdmin ? "[admin] " : "",
+                         displayPath(finding.location, home: home), finding.reason))
+        }
+        for note in result.notes.prefix(8) { print("  note: \(displayPath(note.location, home: home)): \(note.reason)") }
+
+        let paths = findings.flatMap(\.items).map { $0.url.path(percentEncoded: false) }
+        #expect(paths.contains { $0.hasPrefix("/System/") || $0.hasPrefix("/Volumes/") } == false)
+        #expect(Set(findings.map(\.id)).count == findings.count, "every finding has its own identity")
+        if options.scope == .entireDisk {
+            #expect(paths.contains { !$0.hasPrefix(home.path(percentEncoded: false)) })
+            #expect(result.notes.isEmpty == false)
+        }
+    }
+}

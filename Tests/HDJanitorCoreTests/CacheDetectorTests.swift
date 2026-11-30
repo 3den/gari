@@ -1,0 +1,96 @@
+import Foundation
+import Testing
+@testable import HDJanitorCore
+
+struct CacheDetectorTests {
+    let fixture: Fixture
+
+    init() throws {
+        fixture = try Fixture()
+    }
+
+    private func scan(_ locations: [CacheLocation], scope: ScanScope = .quick, minimum: Int64 = 1) async throws -> ScanResult {
+        var options = ScanOptions.fixture(scope)
+        options.cacheMinimum = minimum
+        return try await fixture.scanner([CacheDetector(locations: locations)]).run(options)
+    }
+
+    @Test func tableLocationIsReportedWhateverItsAge() async throws {
+        let blob = try fixture.file(".tool/cache/blob.bin", bytes: 30_000)
+
+        let result = try await scan([CacheLocation(".tool/cache", "Tool cache")])
+
+        let finding = try #require(result.findings.first)
+        #expect(result.findings.count == 1)
+        #expect(finding.category == .cache)
+        #expect(finding.risk == .safe)
+        #expect(finding.reason == "Tool cache")
+        #expect(finding.detector == "caches")
+        #expect(finding.size == Fixture.allocated(blob))
+        #expect(finding.items.map(\.url) == [fixture.url(".tool/cache")])
+        #expect(finding.items.first?.fingerprint.size == finding.size)
+        #expect(finding.needsAdmin == false)
+    }
+
+    @Test func cacheBelowTheMinimumIsNotReported() async throws {
+        let blob = try fixture.file(".tool/cache/blob.bin")
+
+        let result = try await scan([CacheLocation(".tool/cache", "Tool cache")], minimum: Fixture.allocated(blob) + 1)
+
+        #expect(result.findings.isEmpty)
+    }
+
+    @Test func eachEntryOfAnApplicationCacheFolderIsItsOwnFinding() async throws {
+        try fixture.file("Library/Caches/com.example.one/data.bin")
+        try fixture.file("Library/Caches/com.example.two/data.bin")
+        try fixture.file("Library/Caches/.hidden/data.bin")
+        try fixture.file("Library/Caches/loose.db")
+
+        let result = try await scan([CacheLocation("Library/Caches", "Application cache", eachEntry: true)])
+
+        #expect(result.paths(under: fixture.root)
+            == ["Library/Caches/com.example.one", "Library/Caches/com.example.two", "Library/Caches/loose.db"])
+    }
+
+    @Test func cacheInsideAGitWorktreeNeedsReview() async throws {
+        try fixture.folder("project/.git")
+        try fixture.file("project/.cache/blob.bin")
+
+        let result = try await scan([CacheLocation("project/.cache", "Build cache")])
+
+        #expect(result.findings.map(\.risk) == [.review])
+    }
+
+    @Test func bytesOfALocationInsideAnotherCountOnce() async throws {
+        let outer = try fixture.file("Library/Caches/Brew/api.json", bytes: 9000)
+        let inner = try fixture.file("Library/Caches/Brew/downloads/bottle.tar", bytes: 60_000)
+
+        let result = try await scan([
+            CacheLocation("Library/Caches/Brew/downloads", "Downloads"),
+            CacheLocation("Library/Caches", "Application cache", eachEntry: true),
+        ])
+
+        let sizes = Dictionary(uniqueKeysWithValues: zip(result.paths(under: fixture.root), result.findings.largestFirst().reversed().map(\.size)))
+        #expect(sizes == ["Library/Caches/Brew": Fixture.allocated(outer), "Library/Caches/Brew/downloads": Fixture.allocated(inner)])
+    }
+
+    @Test func locationOutsideTheScopeIsNotScanned() async throws {
+        try fixture.file("inside/cache/blob.bin")
+        try fixture.file("outside/cache/blob.bin")
+
+        let result = try await scan(
+            [CacheLocation("inside/cache", "Inside"), CacheLocation("outside/cache", "Outside")],
+            scope: .folders([fixture.url("inside")]))
+
+        #expect(result.paths(under: fixture.root) == ["inside/cache"])
+    }
+
+    @Test func cacheInAFolderTheOwnerCannotWriteNeedsAdmin() async throws {
+        try fixture.file("system/cache/blob.bin")
+        chmod(fixture.path("system"), 0o555)
+
+        let result = try await scan([CacheLocation("system/cache", "System cache")])
+
+        #expect(result.findings.map(\.needsAdmin) == [true])
+    }
+}

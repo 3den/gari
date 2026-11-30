@@ -1,0 +1,25 @@
+{
+  "configurations": [
+    
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:scripts}",
+      "name": "Debug HDJanitor",
+      "target": "HDJanitor",
+      "configuration": "debug",
+      "preLaunchTask": "swift: Build Debug HDJanitor"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:scripts}",
+      "name": "Release HDJanitor",
+      "target": "HDJanitor",
+      "configuration": "release",
+      "preLaunchTask": "swift: Build Release HDJanitor"
+    }
+  ]
+}

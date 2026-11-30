@@ -1,0 +1,33 @@
+import Foundation
+import HDJanitorCore
+
+/// A finding with its display text and sort keys worked out once, not on every redraw.
+struct FindingRow: Identifiable, Equatable {
+    let finding: Finding
+    let name: String
+    let location: String
+    let category: String
+    let risk: String
+    let riskRank: Int
+    /// `distantPast` when the finding has no date, so that the column still sorts.
+    let lastUsed: Date
+
+    var id: String { finding.id }
+    var size: Int64 { finding.size }
+    var reason: String { finding.reason }
+
+    init(_ finding: Finding) {
+        self.finding = finding
+        if finding.items.count == 1, let url = finding.items.first?.url {
+            name = sanitized(url.lastPathComponent)
+            location = displayPath(url.deletingLastPathComponent())
+        } else {
+            name = "\(finding.items.count.formatted()) files"
+            location = displayPath(finding.location)
+        }
+        category = finding.category.title
+        risk = finding.risk.title
+        riskRank = RiskTier.allCases.firstIndex(of: finding.risk) ?? 0
+        lastUsed = finding.lastUsed ?? .distantPast
+    }
+}

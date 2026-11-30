@@ -1,0 +1,101 @@
+import Foundation
+@testable import HDJanitorCore
+
+/// A throwaway tree under the temporary directory, removed when the fixture is released.
+final class Fixture {
+    let root: String
+
+    init() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: "hdjanitor-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        root = realPath(url.path(percentEncoded: false))
+    }
+
+    deinit {
+        // Unreadable and read-only folders made by a test must open up before they can be removed.
+        if let paths = FileManager.default.enumerator(atPath: root) {
+            for case let relative as String in paths { chmod(root + "/" + relative, 0o755) }
+        }
+        try? FileManager.default.removeItem(atPath: root)
+    }
+
+    func path(_ relative: String) -> String {
+        relative.isEmpty ? root : root + "/" + relative
+    }
+
+    func url(_ relative: String) -> URL {
+        URL(filePath: path(relative))
+    }
+
+    @discardableResult
+    func folder(_ relative: String) throws -> String {
+        try FileManager.default.createDirectory(atPath: path(relative), withIntermediateDirectories: true)
+        return path(relative)
+    }
+
+    /// Writes a file of `bytes` bytes, creating the folders above it.
+    @discardableResult
+    func file(_ relative: String, bytes: Int = 5000) throws -> String {
+        try folder(split(relative).parent == "/" ? "" : (relative as NSString).deletingLastPathComponent)
+        try Data(repeating: 0x5a, count: bytes).write(to: url(relative))
+        return path(relative)
+    }
+
+    /// Sets the access and modification times of the item, and of everything inside it, to `days` ago.
+    func age(_ relative: String = "", days: Int) {
+        let seconds = Int(Date.now.timeIntervalSince1970) - days * 86400
+        let times = [timeval(tv_sec: seconds, tv_usec: 0), timeval(tv_sec: seconds, tv_usec: 0)]
+        var paths = [path(relative)]
+        if let inside = FileManager.default.enumerator(atPath: path(relative)) {
+            for case let name as String in inside { paths.append(path(relative) + "/" + name) }
+        }
+        // Deepest first, so that nothing touches a folder after its times are set.
+        for path in paths.reversed() { lutimes(path, times) }
+    }
+
+    /// The bytes allocated to one item, as `du` counts them.
+    static func allocated(_ path: String) -> Int64 {
+        var info = stat()
+        return lstat(path, &info) == 0 ? Int64(info.st_blocks) * 512 : -1
+    }
+
+    /// A scanner whose home is this fixture and whose Applications folder is `Apps` inside it.
+    func scanner(_ detectors: [any Detector]) -> DiskScanner {
+        DiskScanner(detectors: detectors, home: url(""), applications: url("Apps"))
+    }
+}
+
+struct ScanResult {
+    var findings: [Finding] = []
+    var notes: [ScanNote] = []
+
+    /// Finding paths relative to `root`, sorted. A grouped finding shows its folder with `/*`.
+    func paths(under root: String) -> [String] {
+        findings.map { String($0.id.split(separator: ":", maxSplits: 1)[1].dropFirst(root.count + 1)) }.sorted()
+    }
+}
+
+extension DiskScanner {
+    func run(_ options: ScanOptions) async throws -> ScanResult {
+        var result = ScanResult()
+        for await event in try scan(options) {
+            switch event {
+            case .finding(let finding): result.findings.append(finding)
+            case .note(let note): result.notes.append(note)
+            default: break
+            }
+        }
+        return result
+    }
+}
+
+extension ScanOptions {
+    /// Options for small fixture trees: any size counts.
+    static func fixture(_ scope: ScanScope) -> ScanOptions {
+        var options = ScanOptions()
+        options.scope = scope
+        options.heavyItemMinimum = 1
+        options.cacheMinimum = 1
+        return options
+    }
+}

@@ -1,0 +1,46 @@
+import HDJanitorCore
+
+extension FindingCategory {
+    var title: String {
+        switch self {
+        case .cache: "Cache"
+        case .unusedFile: "Unused Files"
+        case .unusedFolder: "Unused Folder"
+        case .unusedApp: "Unused App"
+        case .leftover: "Leftover"
+        case .duplicate: "Duplicate"
+        case .malware: "Possible Malware"
+        }
+    }
+}
+
+extension RiskTier {
+    var title: String {
+        switch self {
+        case .safe: "Safe"
+        case .review: "Review"
+        case .caution: "Caution"
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .safe: "A tool or the system recreates it when needed."
+        case .review: "Probably unneeded, but unique to this Mac. Look before removing."
+        case .caution: "Removing it could break software, or the finding is uncertain."
+        }
+    }
+}
+
+extension ScanRefusal {
+    var message: String {
+        switch self {
+        case .runningAsRoot:
+            "HD Janitor does not scan as root. Open it from your own account."
+        case .notAFolder(let url):
+            "\(displayPath(url)) is not a folder, or it no longer exists."
+        case .notOnStartupDisk(let url):
+            "\(displayPath(url)) is on another disk. HD Janitor scans only the startup disk."
+        }
+    }
+}
