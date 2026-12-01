@@ -1,4 +1,27 @@
-# Third-party skill sources
+# Skill sources
+
+## Project-owned skills
+
+[3den/skills](https://github.com/3den/skills) on `master` owns `architecture-sync/` and `prompt-workflow/`. HD Janitor imports each folder as a Git subtree at `.agents/skills/<skill>`, with its license and references intact.
+
+Run these commands from the project root with a clean working tree, including no untracked files:
+
+```sh
+scripts/sync-skill.sh pull architecture-sync
+scripts/sync-skill.sh push architecture-sync
+scripts/sync-skill.sh pull prompt-workflow
+scripts/sync-skill.sh push prompt-workflow
+```
+
+Pull imports upstream edits and records a merge commit when needed. Push also records split ancestry locally, so later pulls recognize changes already published from HD Janitor. To publish local edits, commit them in HD Janitor first, then push the selected skill with the helper. The helper splits only that skill's folder, merges it into a temporary checkout of the shared repo, and pushes `master` normally. Git credentials are required for the private repository; when installed, the GitHub CLI is also offered as a credential helper.
+
+Subtree imports and merges retain history so the workflow works from fresh clones. The original standalone repositories were imported as fresh file snapshots; their source commits are recorded in the shared repository's README.
+
+On failure, the helper prints the retained temporary directory. A pull conflict is left in HD Janitor: resolve and commit it, or use `git merge --abort`. A push conflict stays in the temporary shared checkout; reconcile the changes by pulling the selected skill into HD Janitor before retrying. A rejected push also retains the temporary checkout and commit for recovery. The helper never forces an update.
+
+Check the helper with `python3 scripts/test-sync-skill.py`; the tests use disposable local repositories and do not contact GitHub.
+
+## Third-party skills
 
 Each skill below was copied from the commit shown. Only the listed parts were kept. Icons, plugin manifests, and duplicate nested copies were left out. Each folder also holds the repository's MIT `LICENSE`.
 

@@ -15,6 +15,8 @@ HD Janitor is a macOS disk-cleanup app. Start every task at the [architecture ma
 | [macos-design-guidelines](.agents/skills/macos-design-guidelines/SKILL.md) | Mac interface behavior: menus, keyboard shortcuts, toolbars, windows, and alerts |
 | [macos-spm-app-packaging](.agents/skills/macos-spm-app-packaging/SKILL.md) | The app bundle script, signing, and notarization |
 
+For project-owned skill sources and pull/push commands, see [Skill sources](.agents/skills/SOURCES.md#project-owned-skills).
+
 ### Precedence
 
 The last six skills are third-party and written for projects in general. Their sources and pinned commits are in [.agents/skills/SOURCES.md](.agents/skills/SOURCES.md). The [architecture reference](docs/architecture/project.md) and the decisions in the prompt being run outrank them:

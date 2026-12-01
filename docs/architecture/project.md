@@ -18,6 +18,7 @@ HD Janitor helps a Mac owner reclaim disk space: it finds junk, keeps bloat out 
 | Time Machine exclusions | [Time Machine exclusions](#time-machine-exclusions) | The exclude list, what is suggested, how status is read, how a change runs as administrator, and the script |
 | What gets built next, and decisions already made | [Roadmap](#roadmap) | Stack and product decisions, the planned features, open questions |
 | A planned feature's implementation | [docs/prompts/](../prompts/README.md) | The executable prompts, their order, and their status |
+| Syncing the project-owned skills | [Skill sources](../../.agents/skills/SOURCES.md#project-owned-skills) | The shared repository, subtree pull/push commands, and conflict recovery |
 | Architecture docs, documented contracts, commands, or decisions | [architecture-sync](../../.agents/skills/architecture-sync/SKILL.md) skill | How to assess a change against this document and keep it current |
 | Writing, running, or tracking a prompt | [prompt-workflow](../../.agents/skills/prompt-workflow/SKILL.md) skill | Prompt layout, statuses, and the sync that follows a repository change |
 | Swift, SwiftUI, Mac interface, or app bundle code | [Skills](../../AGENTS.md#skills) in the agent instructions | The skill for each kind of code, and what outranks the third-party skills |
