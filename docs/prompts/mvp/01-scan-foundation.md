@@ -1,6 +1,6 @@
 # Scan foundation and findings list
 
-**Status:** Partial
+**Status:** Done
 
 ## Goal
 
@@ -34,8 +34,8 @@ None. This is the first prompt in the feature.
 Later prompts add detectors and consumers of these types. They do not rename or reshape them, so settle the names here.
 
 - `Finding`: a stable `id`, a `category`, the `items` that removing the finding would move, `related` paths shown for context and never removed, `size`, `lastUsed` (optional), `risk`, a one-line `reason`, the `detector` that produced it, and `needsAdmin`.
-- `needsAdmin` is true when the owner cannot move at least one of the items without administrator rights. It is worked out at scan time from the permissions of each item's parent folder. The app lists and marks such a finding and never moves it.
-- `FindingItem`: a file URL plus a fingerprint captured at scan time that is enough to tell later that the item changed (identity, and for a folder its total size and latest modification time).
+- `needsAdmin` is true when the owner cannot move at least one of the items without administrator rights. It is worked out at scan time from the permissions of each item's parent folder. The item's own permissions are not consulted, although moving a folder also needs write permission on the folder (the owner's answer on 2026-11-30). An app that root owns in `/Applications` is therefore not marked. The app lists and marks a finding with `needsAdmin` set and never moves it.
+- `FindingItem`: a file URL plus a fingerprint captured at scan time that is enough to tell later that the item changed (identity, and for a folder its total size and latest modification time). That total counts a hard-linked file at each of its names, so it does not depend on what else the scan read. A later measurement of an unchanged item gives an equal fingerprint.
 - `FindingCategory`: `cache`, `unusedFile`, `unusedFolder`, `unusedApp`, `leftover`, `duplicate`, `malware`. Define all seven now so the list filter does not change when `mvp/02` lands.
 - `RiskTier`:
   - `safe`: a tool or the system recreates it on demand.
@@ -62,15 +62,16 @@ The owner chooses what a scan covers:
 
 - A wider scope checks every `quick` location that lies inside it, so the findings of a `quick` scan are a subset of a `home` scan's.
 - A scope resolves to scan roots. A root nested inside another root is dropped.
-- **Startup disk only.** A chosen folder on another volume is rejected with a message. A walk never crosses a mount point. External drives, backup disks, and network shares are never scanned.
+- **Startup disk only.** A chosen folder on another volume is rejected with a message. A walk never crosses a mount point, and starts only on the startup disk: not at a symbolic link, behind one, or at a cloud placeholder. External drives, backup disks, and network shares are never scanned.
 - **Never entered:** `/System`, `/usr` except `/usr/local`, `/bin`, `/sbin`, `/dev`, `/Volumes`, `/private/var/db`, `/private/var/vm`, `/.vol`, `/.nofollow`, `/.resolve`, and anything that carries the SIP `restricted` flag. Skipping `/System` also keeps `/System/Volumes/Data`, which holds the same files as `/Users` and the other data folders, from being counted twice.
 - **Never reported as a whole:** a scan root, the home folder, a top-level personal folder (Desktop, Documents, Downloads, Movies, Music, Pictures, Public), `/Applications`, `/Users`, `/Users/Shared`, `/opt`, `/private`, `/private/var`, `/private/tmp`, and `/Library` and `/usr/local` with the folders directly under each. Their contents are reported instead.
-- The scan runs as the regular user in every scope. Another user's home and a root-only folder each become a `ScanNote`.
+- The scan runs as the regular user in every scope. Another user's home is never entered, even where its permissions allow it. It and a root-only folder each become a `ScanNote`.
+- A chosen folder inside `~/Library`, or `~/Library` itself, is walked (the owner's answer on 2026-11-30). A chosen cache location, or one entry of a cache folder, is listed once, as a cache. A chosen folder that is never entered, or that is a package or inside one, becomes a `ScanNote`.
 
 ### Sizing and age
 
 - `size` is the space allocated on disk, not the logical length. Count a hard-linked file once, as `tree_info` does.
-- A file's activity is the later of its access and modification times. A folder's activity is the latest activity of anything inside it.
+- A file's activity is the later of its access and modification times. A folder's activity is the latest activity of anything inside it. macOS does not refresh the access time on every read. The rule and its wording stay, and the limit is a known gap in the architecture reference (the owner's answer on 2026-11-30).
 - A file's bytes count toward at most one finding. Where detectors overlap, the more specific one wins: the unused-item detector skips locations the cache detector owns.
 
 ### Detectors in this prompt
@@ -88,11 +89,11 @@ The owner chooses what a scan covers:
 **Unused items**, reported when at or above the heavy-item minimum and older than the unused-after age:
 
 - Walk the scope's roots except `~/Library`, `~/.Trash`, and locations the cache detector owns. `quick` has no such walk.
-- In every scope, also check a second table of usual-junk folders that lie inside it: `~/Downloads`, iOS device backups (`~/Library/Application Support/MobileSync/Backup`), Xcode Archives, iOS DeviceSupport, and CoreSimulator devices. Adding a folder is one table row.
+- In every scope, also check a second table of usual-junk folders that lie inside it: `~/Downloads`, iOS device backups (`~/Library/Application Support/MobileSync/Backup`), Xcode Archives, iOS DeviceSupport, and CoreSimulator devices. They are never reported whole. Adding a folder is one table row.
 - Report the topmost folder whose whole contents are unused as one `unusedFolder` finding, not each file inside it. A folder is wholly unused only when everything inside it was read and is unused, and nothing inside it was skipped.
 - In a folder that is only partly unused, or that is never reported as a whole, group the unused files directly inside it into one `unusedFile` finding for that folder, with the files as its `items`. Report the group when the files' combined size reaches the heavy-item minimum. No file is reported on its own row.
-- Treat a package such as `.app` or `.photoslibrary` as a single item.
-- Report apps in `/Applications` and `~/Applications` whose Spotlight last-used date is before the cutoff as `unusedApp`, when the folder lies inside the scope. Look up to two folders deep, leave alone an app that was installed or updated after the cutoff and an app Spotlight has no date for, and ask Spotlight before sizing an app.
+- Treat a package such as `.app` or `.photoslibrary` as a single item. Ask the system's type registry which extensions are packages, and keep a fixed list for types whose app is not installed.
+- Report apps in `/Applications` and `~/Applications` whose Spotlight last-used date is before the cutoff as `unusedApp`, when the folder lies inside the scope. Look up to two folders deep, leave alone an app that was installed or updated after the cutoff and an app Spotlight has no date for, and ask Spotlight before sizing an app. An update can change only what is inside the bundle. For an app it has not indexed, Spotlight answers with the modification date, which does not count as a date.
 - Inside an Applications folder, report only apps. A folder or file beside them belongs to an installed app. A real scan showed why: a framework inside an app's install folder was otherwise listed as an unused folder.
 - Risk is `review` for files and folders inside the home folder, and `caution` for apps and for anything outside the home folder.
 
@@ -135,9 +136,10 @@ The entire-disk scope covers about 4 million files on the development Mac, so th
 - Tests build fixture trees in a temporary directory and cover:
   - Symbolic links are not followed; a hard-linked file counts once; `size` is the allocated size; the age cutoff, and a changed unused-after age moves it.
   - The topmost-unused-folder rollup; a never-reported-whole folder yields its contents and not itself; loose unused files in a partly used folder form one grouped finding, and only when their combined size reaches the minimum.
-  - Overlapping bytes count once; findings stay inside the chosen roots, and nested roots count once.
+  - Overlapping bytes count once; findings stay inside the chosen roots, and nested roots count once. A chosen cache is listed once, as a cache.
+  - Fingerprints of two folders that share a hard-linked file equal a later measurement of each.
   - `quick` reports only table locations, and its findings also appear in a `home` scan of the same fixture.
-  - A never-entered location and an entry with the `restricted` flag are skipped; a folder on another device is rejected.
+  - A never-entered location and an entry with the `restricted` flag are skipped; a folder on another device is rejected. A location behind a symbolic link or on another disk is not scanned. Another user's home is noted and not entered.
   - An unused item outside the home folder is `caution`; `needsAdmin` is set for an item in a folder the owner cannot write.
   - An unreadable directory produces a `ScanNote`; findings sort largest first.
   - The serial and parallel walks return identical totals for one fixture.
@@ -146,6 +148,7 @@ The entire-disk scope covers about 4 million files on the development Mac, so th
 - An entire-disk scan as the regular user completes. No finding sits under `/System` or `/Volumes`, at least one finding is outside the home folder, and unreadable locations appear as notes.
 - The times of a `quick`, a `home`, and an entire-disk scan are recorded in the [feature index](README.md).
 - The scan changes nothing on disk.
+- The owner checks the window by hand (done on 2026-11-30).
 
 ## When done
 

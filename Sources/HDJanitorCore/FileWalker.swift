@@ -1,5 +1,6 @@
 import Darwin
 import os
+import UniformTypeIdentifiers
 
 // Metadata only: the walk never follows a link, never crosses a mount point, never opens a
 // cloud placeholder (which would download it), and never reads file contents.
@@ -35,6 +36,12 @@ private let commonFileID: UInt32 = 0x0200_0000
 private let directoryMountStatus: UInt32 = 0x0000_0004
 private let fileLinkCount: UInt32 = 0x0000_0001
 private let fileAllocated: UInt32 = 0x0000_0004
+
+/// Opens a folder to read its entries. A link anywhere in the path is refused, so a linked parent cannot lead the scan
+/// to another disk. Returns a negative number, with `errno` set, when it fails.
+func openFolder(_ path: String) -> Int32 {
+    open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+}
 
 /// Reads every entry of an open directory with `getattrlistbulk`: one system call per batch, not per file.
 /// Returns 0, or the `errno` that ended the read.
@@ -102,6 +109,9 @@ private func parse(_ start: UnsafeRawPointer) -> DirectoryEntry {
 struct Subtree: Sendable {
     /// Allocated bytes. A hard-linked file counts once per scan.
     var size: Int64 = 0
+    /// Allocated bytes with a hard-linked file counted at each of its names, so that the total does not depend on
+    /// what else the scan read first.
+    var allocated: Int64 = 0
     /// Latest access or modification of anything inside, in nanoseconds since 1970.
     var latestActivity: Int64 = 0
     var latestModification: Int64 = 0
@@ -148,9 +158,46 @@ struct WalkRules: Sendable {
     var cutoff = Int64.min
     var links = HardLinks()
     var parallel = true
+    /// The only disk a walk may start on. Nil allows any.
+    var device: Int32?
+
+    /// The state of the item a walk starts from. Nil when the scan leaves it alone: it is missing, a link or behind one,
+    /// a cloud placeholder, or on another disk.
+    func start(_ path: String) -> stat? {
+        var info = stat()
+        guard fstatat(AT_FDCWD, path, &info, AT_SYMLINK_NOFOLLOW_ANY) == 0 else {
+            if errno != ENOENT && errno != ENOTDIR && errno != ELOOP { note(path, String(cString: strerror(errno))) }
+            return nil
+        }
+        guard info.st_mode & S_IFMT != S_IFLNK, info.st_flags & UInt32(SF_DATALESS) == 0 else { return nil }
+        if let device, info.st_dev != device {
+            note(path, "On another disk")
+            return nil
+        }
+        return info
+    }
+
+    /// Calls `body` for each entry of a folder, and notes what cannot be read.
+    func entries(of path: String, _ body: (DirectoryEntry) -> Void) {
+        guard start(path) != nil else { return }
+        let descriptor = openFolder(path)
+        guard descriptor >= 0 else {
+            note(path, String(cString: strerror(errno)))
+            return
+        }
+        defer { close(descriptor) }
+        let failure = readEntries(descriptor) { entry in
+            if entry.error == 0 {
+                body(entry)
+            } else {
+                note(path + "/" + String(cString: entry.name), String(cString: strerror(entry.error)))
+            }
+        }
+        if failure != 0 { note(path, String(cString: strerror(failure))) }
+    }
 }
 
-/// Folders the Finder shows as one item.
+/// Folders the Finder shows as one item, whether or not the app that owns the type is installed.
 let packageExtensions: Set<String> = [
     "app", "bundle", "framework", "plugin", "kext", "appex", "xpc", "prefpane", "qlgenerator", "mdimporter",
     "saver", "component", "photoslibrary", "musiclibrary", "tvlibrary", "imovielibrary", "fcpbundle",
@@ -160,7 +207,29 @@ let packageExtensions: Set<String> = [
 
 func isPackage(name: String) -> Bool {
     guard let dot = name.lastIndex(of: "."), dot != name.startIndex else { return false }
-    return packageExtensions.contains(name[name.index(after: dot)...].lowercased())
+    let ext = name[name.index(after: dot)...].lowercased()
+    return packageExtensions.contains(ext) || isRegisteredPackage(ext)
+}
+
+/// A home folder is never a package, whatever its owner is called, as in `/Users/jane.key`.
+func isPackage(name: String, in parent: String) -> Bool {
+    parent != "/Users" && isPackage(name: name)
+}
+
+/// True when the folder is a package or lies inside one.
+func isInsidePackage(_ path: String) -> Bool {
+    let (parent, name) = split(path)
+    return path != "/" && (isPackage(name: name, in: parent) || isInsidePackage(parent))
+}
+
+private let registeredPackages = OSAllocatedUnfairLock(initialState: [String: Bool]())
+
+/// Whether macOS or an app on this Mac declares the extension as a package. Looked up once per extension.
+private func isRegisteredPackage(_ ext: String) -> Bool {
+    if let known = registeredPackages.withLock({ $0[ext] }) { return known }
+    let isPackage = UTType(filenameExtension: ext, conformingTo: .package)?.isDeclared == true
+    registeredPackages.withLock { $0[ext] = isPackage }
+    return isPackage
 }
 
 /// Walks the folder at `path` and returns its totals. Subfolders are walked concurrently when `rules.parallel` is set.
@@ -173,7 +242,7 @@ func walk(_ path: String, modified: Int64, insidePackage: Bool = false, rules: W
         tree.complete = false
         return tree
     }
-    let descriptor = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    let descriptor = openFolder(path)
     guard descriptor >= 0 else {
         if errno != ENOENT { rules.note(path, String(cString: strerror(errno))) }
         tree.complete = false
@@ -200,7 +269,7 @@ func walk(_ path: String, modified: Int64, insidePackage: Bool = false, rules: W
             }
             folders.append(WalkedFolder(
                 path: prefix + name, inode: entry.inode, modified: entry.modified,
-                isPackage: isPackage(name: name), tree: Subtree()))
+                isPackage: isPackage(name: name, in: path), tree: Subtree()))
         case .file:
             if entry.isPlaceholder || ProtectedLocations.isRestricted(entry.flags) {
                 tree.complete = false
@@ -209,11 +278,13 @@ func walk(_ path: String, modified: Int64, insidePackage: Bool = false, rules: W
             let bytes = entry.links > 1 && !rules.links.isFirstSighting(entry.inode) ? 0 : entry.allocated
             let activity = max(entry.modified, entry.accessed)
             tree.size += bytes
+            tree.allocated += entry.allocated
             tree.latestActivity = max(tree.latestActivity, activity)
             tree.latestModification = max(tree.latestModification, entry.modified)
             if activity < rules.cutoff { oldFileBytes += bytes }
         case .symlink, .other:
             tree.size += entry.allocated
+            tree.allocated += entry.allocated
             tree.latestActivity = max(tree.latestActivity, entry.modified)
             tree.latestModification = max(tree.latestModification, entry.modified)
         }
@@ -246,6 +317,7 @@ func walk(_ path: String, modified: Int64, insidePackage: Bool = false, rules: W
     for folder in folders {
         let subtree = folder.tree
         tree.size += subtree.size
+        tree.allocated += subtree.allocated
         tree.latestActivity = max(tree.latestActivity, subtree.latestActivity)
         tree.latestModification = max(tree.latestModification, subtree.latestModification)
         tree.complete = tree.complete && subtree.complete
@@ -256,39 +328,39 @@ func walk(_ path: String, modified: Int64, insidePackage: Bool = false, rules: W
     return tree
 }
 
-/// The identity and totals of one item, read without following a link. Nil when it is missing, a link, or a placeholder.
+/// The identity and totals of one item.
 struct WalkedItem: Sendable {
     var fingerprint: Fingerprint
+    /// Allocated bytes. A hard-linked file counts once per scan.
+    var size: Int64
     var latestActivity: Int64
     var complete: Bool
 }
 
+/// Nil when the item is not a file or folder, when `rules` skip it, or when a walk may not start there.
 func measure(_ path: String, rules: WalkRules) async -> WalkedItem? {
-    var info = stat()
-    guard lstat(path, &info) == 0 else {
-        if errno != ENOENT { rules.note(path, String(cString: strerror(errno))) }
-        return nil
-    }
+    guard let info = rules.start(path), !rules.skip(path, info.st_flags) else { return nil }
     let kind = info.st_mode & S_IFMT
-    guard kind == S_IFDIR || kind == S_IFREG, info.st_flags & UInt32(SF_DATALESS) == 0 else { return nil }
+    guard kind == S_IFDIR || kind == S_IFREG else { return nil }
     let modified = Int64(info.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(info.st_mtimespec.tv_nsec)
     var tree = Subtree()
     if kind == S_IFDIR {
         tree = await walk(path, modified: modified, rules: rules)
     } else {
         let accessed = Int64(info.st_atimespec.tv_sec) * 1_000_000_000 + Int64(info.st_atimespec.tv_nsec)
-        tree.size = info.st_nlink > 1 && !rules.links.isFirstSighting(info.st_ino) ? 0 : Int64(info.st_blocks) * 512
+        tree.allocated = Int64(info.st_blocks) * 512
+        tree.size = info.st_nlink > 1 && !rules.links.isFirstSighting(info.st_ino) ? 0 : tree.allocated
         tree.latestActivity = max(modified, accessed)
         tree.latestModification = modified
     }
     return WalkedItem(
-        fingerprint: Fingerprint(device: info.st_dev, inode: info.st_ino, size: tree.size, modified: tree.latestModification),
-        latestActivity: tree.latestActivity, complete: tree.complete)
+        fingerprint: Fingerprint(device: info.st_dev, inode: info.st_ino, size: tree.allocated, modified: tree.latestModification),
+        size: tree.size, latestActivity: tree.latestActivity, complete: tree.complete)
 }
 
 /// The files directly inside `path` whose activity is before `cutoff`, read again only when they form a finding.
 func oldFiles(in path: String, cutoff: Int64, device: Int32) -> [(name: String, activity: Int64, fingerprint: Fingerprint)] {
-    let descriptor = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    let descriptor = openFolder(path)
     guard descriptor >= 0 else { return [] }
     defer { close(descriptor) }
     var files: [(name: String, activity: Int64, fingerprint: Fingerprint)] = []

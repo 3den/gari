@@ -19,7 +19,7 @@ public enum RiskTier: String, Sendable, CaseIterable {
 public struct Fingerprint: Sendable, Hashable {
     public var device: Int32
     public var inode: UInt64
-    /// Allocated bytes: the file's own, or the whole tree of a folder.
+    /// Allocated bytes: the file's own, or the whole tree of a folder with a hard-linked file counted at each of its names.
     public var size: Int64
     /// Nanoseconds since 1970: the file's modification time, or the latest one inside a folder.
     public var modified: Int64

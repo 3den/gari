@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Scan menu: every action in the window also has a menu item and a shortcut.
+/// The Scan menu: Scan, Cancel, and Reveal in Finder, with their shortcuts.
 struct ScanCommands: Commands {
     let model: ScanModel
 

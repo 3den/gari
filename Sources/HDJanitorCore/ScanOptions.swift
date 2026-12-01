@@ -3,7 +3,7 @@ import Foundation
 public enum ScanScope: Sendable, Hashable {
     /// Only locations known to collect junk, with no open-ended walk.
     case quick
-    /// The home folder and `/Applications`.
+    /// The home folder, and the apps in `/Applications`.
     case home
     /// The startup disk from `/`.
     case entireDisk
@@ -22,11 +22,11 @@ public struct ScanOptions: Sendable, Hashable {
 
 extension ScanScope {
     /// The folders a full walk starts from. A root inside another root is dropped. `quick` has none.
-    public func roots(home: String, applications: String = "/Applications") -> [String] {
+    public func roots(home: String) -> [String] {
         let all: [String]
         switch self {
         case .quick: all = []
-        case .home: all = [home, applications]
+        case .home: all = [home]
         case .entireDisk: all = ["/"]
         case .folders(let urls): all = urls.map { realPath($0.path(percentEncoded: false)) }
         }
@@ -39,7 +39,7 @@ extension ScanScope {
 
     /// Whether a known junk location is part of this scope. `quick` covers every one.
     public func contains(_ path: String, home: String, applications: String = "/Applications") -> Bool {
-        self == .quick || roots(home: home, applications: applications).contains { isInside(path, $0) }
+        self == .quick || (self == .home && isInside(path, applications)) || roots(home: home).contains { isInside(path, $0) }
     }
 }
 

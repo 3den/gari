@@ -45,7 +45,7 @@ Put the move in the core library, behind a protocol for the Trash operation so t
 Rules that hold throughout:
 
 - A failure never falls back to deleting. Nothing in this prompt removes a file permanently or empties the Trash.
-- No elevation. An item the owner lacks permission to move is skipped with that reason. A `needsAdmin` finding cannot be selected, so this covers a permission that changed after the scan.
+- No elevation. An item the owner lacks permission to move is skipped with that reason. A `needsAdmin` finding cannot be selected, so this covers a permission that changed after the scan, and a folder the owner cannot write, such as an app that root owns in `/Applications`, which `needsAdmin` does not see.
 - Each item succeeds or is skipped on its own. One failure does not stop the batch.
 - Cancel stops after the current item.
 

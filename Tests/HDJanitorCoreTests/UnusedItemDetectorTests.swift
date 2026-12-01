@@ -178,16 +178,116 @@ struct UnusedItemDetectorTests {
         #expect(result.findings.flatMap(\.items).map(\.url.lastPathComponent) == ["y.bin"])
     }
 
-    @Test func entriesUnderSystemIntegrityProtectionAreSkipped() async throws {
-        var info = stat()
-        try #require(lstat("/bin/ls", &info) == 0 && ProtectedLocations.isRestricted(info.st_flags))
-        let scanner = DiskScanner(detectors: [detector(protected: ProtectedLocations())])
+    @Test func pickedFolderTheScanNeverEntersIsNoted() async throws {
         var options = ScanOptions.fixture(.folders([URL(filePath: "/bin")]))
         options.unusedAfterDays = 1
 
-        let result = try await scanner.run(options)
+        for protected in [nil, ProtectedLocations()] {
+            let result = try await scan(options, detectors: [detector(protected: protected)])
+
+            #expect(result.findings.isEmpty)
+            #expect(result.notes.map(\.location) == [URL(filePath: "/bin")], "by the table, and by the flag without it")
+        }
+    }
+
+    @Test func anotherUsersHomeIsNotedAndNotEntered() async throws {
+        for name in ["Users/me", "Users/other"] {
+            try fixture.file(name + "/old/x.bin")
+            fixture.age(name + "/old", days: 300)
+            try fixture.file(name + "/keep.txt")
+        }
+        let protected = ProtectedLocations(enteredOnlyFor: [fixture.path("Users"): ["me"]], homesFolder: fixture.path("Users"))
+
+        let result = try await scan(detectors: [detector(protected: protected)])
+
+        #expect(result.paths(under: fixture.root) == ["Users/me/old"])
+        #expect(result.notes.map(\.location) == [fixture.url("Users/other")])
+    }
+
+    @Test func usualJunkFolderBehindALinkIsNotChecked() async throws {
+        let elsewhere = try Fixture()
+        try elsewhere.file("Backups/phone/x.bin")
+        elsewhere.age(days: 300)
+        try FileManager.default.createSymbolicLink(atPath: fixture.path("Library"), withDestinationPath: elsewhere.root)
+
+        let result = try await scan(.fixture(.quick), detectors: [detector(junk: [JunkFolder("Library/Backups", "Device backup")])])
 
         #expect(result.findings.isEmpty)
+        #expect(result.notes.isEmpty)
+    }
+
+    @Test(arguments: [".tool/cache", "Library/Caches", "Library/Caches/old", "Library"])
+    func pickedCacheIsListedOnceAsACache(pick: String) async throws {
+        try fixture.file(".tool/cache/deep/a.bin", bytes: 30_000)
+        try fixture.file("Library/Caches/old/deep/b.bin", bytes: 50_000)
+        fixture.age(days: 300)
+        let caches = [CacheLocation(".tool/cache", "Tool cache"), CacheLocation("Library/Caches", "Application cache", eachEntry: true)]
+
+        let result = try await scan(
+            .fixture(.folders([fixture.url(pick)])), detectors: [CacheDetector(locations: caches), detector(caches: caches)])
+
+        #expect(result.paths(under: fixture.root) == [pick == ".tool/cache" ? pick : "Library/Caches/old"])
+        #expect(result.findings.map(\.category) == [.cache])
+    }
+
+    @Test func pickedFolderInsideTheLibraryIsChecked() async throws {
+        try fixture.file("Library/Application Support/Game/old/x.bin")
+        fixture.age(days: 300)
+
+        let result = try await scan(.fixture(.folders([fixture.url("Library/Application Support/Game")])))
+
+        #expect(result.paths(under: fixture.root) == ["Library/Application Support/Game/old"])
+    }
+
+    @Test(arguments: [".Trash", ".Trash/thing"])
+    func pickedFolderInTheTrashIsLeftAlone(pick: String) async throws {
+        try fixture.file(".Trash/thing/deep/x.bin")
+        fixture.age(days: 300)
+
+        let result = try await scan(.fixture(.folders([fixture.url(pick)])))
+
+        #expect(result.findings.isEmpty)
+    }
+
+    @Test(arguments: ["Pictures/All.photoslibrary", "Pictures/All.photoslibrary/originals", "Apps/Big.app"])
+    func pickedPackageIsNotTakenApart(pick: String) async throws {
+        try fixture.file("Pictures/All.photoslibrary/originals/old/x.bin")
+        try fixture.file("Apps/Big.app/Contents/Helper.app/Contents/x.bin")
+        fixture.age(days: 300)
+
+        let result = try await scan(
+            .fixture(.folders([fixture.url(pick)])), detectors: [detector(appLastUsed: { _ in .distantPast })])
+
+        #expect(result.findings.isEmpty)
+        #expect(result.notes.map(\.location) == [fixture.url(pick)])
+    }
+
+    @Test(arguments: [ScanScope.quick, .home])
+    func usualJunkFolderIsNeverReportedWhole(scope: ScanScope) async throws {
+        try fixture.file("media/old/a/x.bin")
+        fixture.age(days: 300)
+
+        let result = try await scan(.fixture(scope), detectors: [detector(junk: [JunkFolder("media/old", "Media")])])
+
+        #expect(result.paths(under: fixture.root) == ["media/old/a"])
+    }
+
+    @Test func fingerprintsOfFoldersThatShareAHardLinkMatchALaterMeasurement() async throws {
+        let shared = try fixture.file("stuff/a/original.bin", bytes: 50_000)
+        let own = try ["stuff/a/own.bin", "stuff/b/own.bin"].map { try fixture.file($0) }
+        try FileManager.default.linkItem(atPath: shared, toPath: fixture.path("stuff/b/link.bin"))
+        fixture.age("stuff", days: 300)
+        try fixture.file("stuff/keep.txt")
+
+        let result = try await scan()
+
+        #expect(result.paths(under: fixture.root) == ["stuff/a", "stuff/b"])
+        let allocated = (own + [shared]).map(Fixture.allocated).reduce(0, +)
+        #expect(result.findings.map(\.size).reduce(0, +) == allocated, "the shared bytes count once")
+        for item in result.findings.flatMap(\.items) {
+            let later = await measure(item.url.path(percentEncoded: false), rules: WalkRules())
+            #expect(later?.fingerprint == item.fingerprint)
+        }
     }
 
     @Test func whollyUnusedPackageIsOneItem() async throws {
@@ -248,6 +348,34 @@ struct UnusedItemDetectorTests {
         let result = try await scan(.fixture(.quick), detectors: [detector(appLastUsed: { _ in lastUsed })])
 
         #expect(result.findings.isEmpty)
+    }
+
+    @Test func appThatUpdatedItselfIsLeftAlone() async throws {
+        try fixture.file("Apps/Old.app/Contents/MacOS/old", bytes: 40_000)
+        fixture.age("Apps", days: 300)
+        // The update changes what is inside, not the bundle folder's own date.
+        try fixture.file("Apps/Old.app/Contents/Info.plist")
+
+        let result = try await scan(.fixture(.quick), detectors: [detector(appLastUsed: { _ in .distantPast })])
+
+        #expect(result.findings.isEmpty)
+    }
+
+    @Test func spotlightHasNoDateForAnItemItHasNotIndexed() throws {
+        try fixture.folder("Some.app")
+
+        #expect(spotlightLastUsed(fixture.url("Some.app")) == nil)
+    }
+
+    @Test func applicationsSubfolderWhoseEntriesCannotBeReadIsNoted() async throws {
+        try fixture.file("Apps/Suite/Tool.app/Contents/MacOS/tool")
+        fixture.age("Apps", days: 300)
+        chmod(fixture.path("Apps/Suite"), 0o444)
+
+        let result = try await scan(.fixture(.quick), detectors: [detector(appLastUsed: { _ in .distantPast })])
+
+        #expect(result.findings.isEmpty)
+        #expect(result.notes.isEmpty == false)
     }
 
     @Test func onlyAppsAreReportedInsideAnApplicationsFolder() async throws {

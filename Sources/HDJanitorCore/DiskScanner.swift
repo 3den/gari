@@ -40,18 +40,20 @@ public struct ScanContext: Sendable {
     public let applications: String
     public let started: Date
     let detector: String
+    let device: Int32
     let links: HardLinks
     private let send: @Sendable (ScanEvent) -> Void
     private let notes: OSAllocatedUnfairLock<Set<ScanNote>>
     private let examined: OSAllocatedUnfairLock<Int>
 
-    init(options: ScanOptions, home: String, applications: String, started: Date, detector: String, links: HardLinks,
-         notes: OSAllocatedUnfairLock<Set<ScanNote>>, send: @escaping @Sendable (ScanEvent) -> Void) {
+    init(options: ScanOptions, home: String, applications: String, started: Date, detector: String, device: Int32,
+         links: HardLinks, notes: OSAllocatedUnfairLock<Set<ScanNote>>, send: @escaping @Sendable (ScanEvent) -> Void) {
         self.options = options
         self.home = home
         self.applications = applications
         self.started = started
         self.detector = detector
+        self.device = device
         self.links = links
         self.notes = notes
         self.send = send
@@ -84,9 +86,9 @@ public struct ScanContext: Sendable {
         if let total { send(.progress(ScanProgress(detector: detector, examined: total, location: URL(filePath: path)))) }
     }
 
-    /// Walk rules wired to this scan: its notes, progress, and shared hard-link set.
+    /// Walk rules wired to this scan: its notes, progress, shared hard-link set, and disk.
     func walkRules() -> WalkRules {
-        WalkRules(note: note, examined: examined(_:at:), links: links)
+        WalkRules(note: note, examined: examined(_:at:), links: links, device: device)
     }
 
     /// True when the owner cannot move the item without administrator rights.
@@ -133,14 +135,14 @@ public struct DiskScanner: Sendable {
         let started = Date.now
         let links = HardLinks()
         let notes = OSAllocatedUnfairLock(initialState: Set<ScanNote>())
-        let task = Task { [detectors, home, applications] in
+        let task = Task { [detectors, home, applications, startupDevice] in
             await withDiscardingTaskGroup { group in
                 for detector in detectors {
                     group.addTask {
                         continuation.yield(.started(detector: detector.id))
                         await detector.scan(ScanContext(
                             options: options, home: home, applications: applications, started: started, detector: detector.id,
-                            links: links, notes: notes, send: { continuation.yield($0) }))
+                            device: startupDevice, links: links, notes: notes, send: { continuation.yield($0) }))
                         continuation.yield(.finished(detector: detector.id))
                     }
                 }

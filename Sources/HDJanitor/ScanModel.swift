@@ -28,6 +28,8 @@ final class ScanModel {
     private(set) var notes: [ScanNote] = []
     private(set) var isScanning = false
     private(set) var hasScanned = false
+    /// The last scan was stopped before it finished.
+    private(set) var wasCancelled = false
     private(set) var runningDetectors: [String] = []
     private(set) var examined = 0
     private(set) var currentLocation = ""
@@ -37,6 +39,7 @@ final class ScanModel {
     @ObservationIgnored private(set) var task: Task<Void, Never>?
     @ObservationIgnored private let scanner: DiskScanner
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let showInFinder: ([URL]) -> Void
 
     private enum Key {
         static let scope = "scope"
@@ -44,9 +47,11 @@ final class ScanModel {
         static let days = "unusedAfterDays"
     }
 
-    init(scanner: DiskScanner = DiskScanner(), defaults: UserDefaults = .standard) {
+    init(scanner: DiskScanner = DiskScanner(), defaults: UserDefaults = .standard,
+         showInFinder: @escaping ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) }) {
         self.scanner = scanner
         self.defaults = defaults
+        self.showInFinder = showInFinder
         scope = defaults.string(forKey: Key.scope).flatMap(ScopeChoice.init) ?? .quick
         folders = (defaults.stringArray(forKey: Key.folders) ?? []).map { URL(filePath: $0, directoryHint: .isDirectory) }
         let days = defaults.integer(forKey: Key.days)
@@ -55,6 +60,11 @@ final class ScanModel {
 
     var canScan: Bool {
         !isScanning && (scope != .folders || !folders.isEmpty)
+    }
+
+    /// The filter can hide the selected row.
+    var canReveal: Bool {
+        visibleRows.contains { $0.id == selection }
     }
 
     var totalCount: Int {
@@ -88,6 +98,7 @@ final class ScanModel {
         currentLocation = ""
         runningDetectors = []
         isScanning = true
+        wasCancelled = false
         refresh()
         task = Task {
             var lastRefresh = ContinuousClock.now
@@ -103,6 +114,7 @@ final class ScanModel {
             runningDetectors = []
             isScanning = false
             hasScanned = true
+            wasCancelled = Task.isCancelled
         }
     }
 
@@ -111,12 +123,12 @@ final class ScanModel {
     }
 
     func revealSelection() {
-        guard let row = visibleRows.first(where: { $0.id == selection }) else { return }
-        reveal(row)
+        if let selection { reveal([selection]) }
     }
 
-    func reveal(_ row: FindingRow) {
-        NSWorkspace.shared.activateFileViewerSelecting([row.finding.location])
+    func reveal(_ ids: Set<FindingRow.ID>) {
+        let urls = visibleRows.filter { ids.contains($0.id) }.map(\.finding.location)
+        if !urls.isEmpty { showInFinder(urls) }
     }
 
     private func apply(_ event: ScanEvent) {
@@ -146,7 +158,8 @@ final class ScanModel {
     private func refresh() {
         counts = Dictionary(grouping: rows, by: \.finding.category).mapValues(\.count)
         let shown = filter.map { category in rows.filter { $0.finding.category == category } } ?? rows
-        visibleRows = shown.sorted(using: sortOrder)
+        // The id keeps rows that are equal in the sorted column in one order from scan to scan.
+        visibleRows = shown.sorted(using: sortOrder + [KeyPathComparator(\.id)])
         visibleSize = shown.reduce(0) { $0 + $1.size }
     }
 }

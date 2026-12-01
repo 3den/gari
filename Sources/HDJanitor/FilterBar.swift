@@ -19,7 +19,7 @@ struct FilterBar: View {
 
             Spacer()
 
-            Text("\(model.visibleRows.count.formatted()) findings, \(model.visibleSize.formatted(.byteCount(style: .file)))")
+            Text("\(model.visibleRows.count.formatted()) \(model.visibleRows.count == 1 ? "finding" : "findings"), \(model.visibleSize.formatted(.byteCount(style: .file)))")
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
         }

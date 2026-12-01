@@ -31,8 +31,8 @@ The app is a SwiftPM package built with the Swift 6.2 Command Line Tools. It tar
 | `swift build` | Build the core library and the app |
 | `scripts/test.sh` | Run the tests. Extra arguments go to `swift test`, such as `--filter CacheDetectorTests` |
 | `scripts/bundle.sh` | Build the release app into `build/HD Janitor.app` with the identifier `work.cleah.HDJanitor`, sealed with an ad hoc signature |
-| `HDJANITOR_REAL_SCAN=quick scripts/test.sh --filter RealScanTests` | Scan the real disk and print the largest findings. The value is `quick`, `home`, or `disk`. `HDJANITOR_DAYS=N` sets the unused period |
-| `HDJANITOR_BENCH=~ scripts/test.sh --filter RealScanTests` | Time the walk of a folder against `du -skx` |
+| `HDJANITOR_REAL_SCAN=quick scripts/test.sh --filter RealScanTests` | Scan the real disk, print the largest findings, and check that nothing is listed twice. The value is `quick`, `home`, `disk`, or a folder's path. `HDJANITOR_DAYS=N` sets the unused period |
+| `HDJANITOR_BENCH=~ scripts/test.sh --filter RealScanTests` | Time the walk of a folder against a serial walk and `du -skx` |
 
 Always run tests through [scripts/test.sh](../../scripts/test.sh). The Command Line Tools keep Swift Testing outside the default search paths and ship its Foundation overlay without module files, so the script passes the framework path and turns off cross-import overlays. Plain `swift test` fails to compile. With the same flags in `Package.swift` it exits 0 without running a test.
 
@@ -49,7 +49,7 @@ Detectors, the window, and the planned features share these types. Extend them; 
 | Type | File | What it is |
 | --- | --- | --- |
 | `Finding` | [Finding.swift](../../Sources/HDJanitorCore/Finding.swift) | One row of the list: a stable `id`, a `category`, the `items` that removing it would move, `related` paths shown and never removed, `size`, `lastUsed`, `risk`, a one-line `reason`, the `detector` that produced it, and `needsAdmin` |
-| `FindingItem`, `Fingerprint` | same | A file URL with its scan-time identity, size, and modification time. For a folder the size is the whole tree's and the time is the latest inside it |
+| `FindingItem`, `Fingerprint` | same | A file URL with its scan-time identity, size, and modification time. For a folder the size is the whole tree's, with a hard-linked file counted at each of its names, and the time is the latest inside it. `measure` of the same item later gives an equal fingerprint unless the item changed |
 | `FindingCategory` | same | `cache`, `unusedFile`, `unusedFolder`, `unusedApp`, `leftover`, `duplicate`, `malware` |
 | `RiskTier` | same | `safe` (recreated on demand), `review` (unique to this Mac), `caution` (removal could break software, or the finding is uncertain) |
 | `ScanNote` | same | A location the scan could not read, with the reason |
@@ -57,9 +57,9 @@ Detectors, the window, and the planned features share these types. Extend them; 
 | `Detector` | [DiskScanner.swift](../../Sources/HDJanitorCore/DiskScanner.swift) | A protocol with an `id`, a `title`, and an async `scan` that reports through a `ScanContext` and returns early when cancelled |
 | `ScanContext` | same | What a scan receives: the options, the home folder, the Applications folder, the cutoff date, `report`, `note`, and `needsAdmin` |
 | `DiskScanner` | same | Runs its detectors concurrently and streams `ScanEvent`s: started, finding, note, progress, finished. Ending the stream's consumer cancels the scan |
-| `ProtectedLocations` | [ProtectedLocations.swift](../../Sources/HDJanitorCore/ProtectedLocations.swift) | The never-entered and never-reported-whole tables |
+| `ProtectedLocations` | [ProtectedLocations.swift](../../Sources/HDJanitorCore/ProtectedLocations.swift) | The never-entered and never-reported-whole tables, and which folders are other users' homes |
 
-`needsAdmin` is true when the owner cannot move at least one item without administrator rights. It is read at scan time from the permissions of the item's parent folder. `[Finding].largestFirst()` gives the list order. `displayPath` and `sanitized` in [DisplayPath.swift](../../Sources/HDJanitorCore/DisplayPath.swift) show the home folder as `~` and escape characters that do not print.
+`needsAdmin` is true when the owner cannot move at least one item without administrator rights. It is read at scan time from the permissions of the item's parent folder alone, which [misses some items](#known-gaps). `[Finding].largestFirst()` gives the list order. `displayPath` and `sanitized` in [DisplayPath.swift](../../Sources/HDJanitorCore/DisplayPath.swift) show the home folder as `~` and escape characters that do not print.
 
 A new detector conforms to `Detector` and joins the default list in `DiskScanner.init`.
 
@@ -74,9 +74,17 @@ The owner chooses what a scan covers. `ScanScope` resolves the choice to walk ro
 | `entireDisk` | Every `quick` location, plus a full walk of the startup disk from `/` |
 | `folders` | The folders the owner picks, with every `quick` location inside them |
 
-`DiskScanner.validate` refuses a scan as root, and refuses a chosen folder that is missing or on another volume. `ProtectedLocations.standard` holds two tables:
+`DiskScanner.validate` refuses a scan as root, and refuses a chosen folder that is missing or on another volume. `WalkRules.start` in [FileWalker.swift](../../Sources/HDJanitorCore/FileWalker.swift) guards every place a walk starts, whether from a table or chosen: it must be on the startup disk, and must not be a link, lie behind one, or be a cloud placeholder.
 
-- **Never entered:** `/System`, `/usr` except `/usr/local`, `/bin`, `/sbin`, `/dev`, `/Volumes`, `/private/var/db`, `/private/var/vm`, `/.vol`, `/.nofollow`, `/.resolve`, and any entry with the System Integrity Protection `restricted` flag. Skipping `/System` also keeps `/System/Volumes/Data`, which holds the same files as `/Users`, from being counted twice.
+A chosen folder is treated as follows:
+
+- A cache location, or one entry of a cache folder, is listed once, as a cache.
+- A folder inside `~/Library`, or `~/Library` itself, is walked like any other. The Trash is not.
+- A folder that is never entered, or that is a package or inside one, is left out with a note.
+
+`ProtectedLocations.standard` holds two tables:
+
+- **Never entered:** `/System`, `/usr` except `/usr/local`, `/bin`, `/sbin`, `/dev`, `/Volumes`, `/private/var/db`, `/private/var/vm`, `/.vol`, `/.nofollow`, `/.resolve`, any entry with the System Integrity Protection `restricted` flag, and every folder in `/Users` except the owner's own home and `Shared`. Another user's home becomes one note. Skipping `/System` also keeps `/System/Volumes/Data`, which holds the same files as `/Users`, from being counted twice.
 - **Never reported as a whole:** a scan root, the home folder, a top-level personal folder, `/Applications`, `/Users`, `/Users/Shared`, `/opt`, `/private`, `/private/var`, `/private/tmp`, and `/Library` and `/usr/local` with the folders directly under each. Their contents are reported instead.
 
 ### Detectors
@@ -89,21 +97,22 @@ The owner chooses what a scan covers. `ScanScope` resolves the choice to walk ro
 Both detectors read their locations from tables in [JunkLocations.swift](../../Sources/HDJanitorCore/JunkLocations.swift), where adding a location is one row:
 
 - `CacheLocation.standard()` lists the tool caches (npm, Go, Homebrew, pip, nvm, pyenv, rbenv, Xcode DerivedData, Gradle, Cargo, pnpm, Yarn) and the folders whose every entry is a cache or log of its own: `~/Library/Caches`, `~/.cache`, `/Library/Caches`, the per-user cache folder under `/private/var/folders`, `~/Library/Logs`, and `/Library/Logs`. A row inside another cache is reported on its own, and the outer cache leaves its bytes out.
-- `JunkFolder.standard` lists folders that usually hold heavy leftovers and are checked in every scope: `~/Downloads`, iOS device backups, Xcode archives, iOS device support files, and simulator devices.
+- `JunkFolder.standard` lists folders that usually hold heavy leftovers, are checked in every scope, and are never reported whole: `~/Downloads`, iOS device backups, Xcode archives, iOS device support files, and simulator devices.
 
 The unused-item rules:
 
 - The walk covers the scope's roots except `~/Library`, `~/.Trash`, the Applications folders, and every cache location, so a file's bytes count toward at most one finding.
+- A package is one item, and nothing inside it is reported. `isPackage` knows a folder for a package by its extension: one that macOS or an installed app declares as a package, or one of a fixed list.
 - The topmost folder or package whose whole contents are unused is one `unusedFolder` finding. A folder counts as wholly unused only when everything inside it was read and nothing inside was skipped.
 - In a folder that is still in use, or that is never reported whole, the unused files directly inside it form one `unusedFile` finding with the files as its items, when together they reach the minimum.
-- In an Applications folder only apps are reported, up to two folders deep. An app is `unusedApp` when its Spotlight last-used date (`spotlightLastUsed`) is before the cutoff. An app installed or updated after the cutoff, or with no Spotlight date, is left alone. Spotlight is asked before the app is sized.
+- In an Applications folder only apps are reported, up to two folders deep. An app is `unusedApp` when its Spotlight last-used date (`spotlightLastUsed`) is before the cutoff. An app installed or updated after the cutoff, or with no Spotlight date, is left alone. An update shows as a change inside the bundle, and an app without a use count has no date, because Spotlight answers with the modification date for an item it has not indexed. Spotlight is asked before the app is sized.
 
 Sizing and age live in [FileWalker.swift](../../Sources/HDJanitorCore/FileWalker.swift):
 
-- `walk` reads each folder with `getattrlistbulk`, one system call per batch of entries, and walks subfolders concurrently. On a 291 GB home folder it took 22 seconds against 75 for `du -skx`, with totals that agree.
-- Size is the space allocated on disk. A hard-linked file counts once per scan, through one `HardLinks` set that the detectors share.
+- `walk` reads each folder with `getattrlistbulk`, one system call per batch of entries, and walks subfolders concurrently. On a 256 GB home folder it took 18 seconds, against 53 for a serial walk and 48 for `du -skx`, with totals that agree.
+- Size is the space allocated on disk. A hard-linked file counts once per scan, through one `HardLinks` set that the detectors share. `Subtree.allocated` counts it at each name, for the fingerprint.
 - A file's activity is the later of its access and modification times. A folder's activity is the latest inside it, counting each folder's own modification time.
-- The walk never follows a symbolic link, never crosses a mount point, and skips cloud placeholders and `restricted` entries. A skipped or unreadable entry leaves every folder above it incomplete, and an unreadable one also produces a `ScanNote`.
+- The walk never follows a symbolic link, opens no path that has a link in it (`openFolder`), never crosses a mount point, and skips cloud placeholders and `restricted` entries. A skipped or unreadable entry leaves every folder above it incomplete, and an unreadable one also produces a `ScanNote`. `WalkRules.entries` lists one folder under the same guards.
 
 ### App window
 
@@ -112,9 +121,10 @@ Sizing and age live in [FileWalker.swift](../../Sources/HDJanitorCore/FileWalker
 | View | Shows |
 | --- | --- |
 | `ScanControls`, `ScanProgressView` | The scope control, the chosen folders, the "unused for at least N days" field, and progress that names the running detectors |
-| `ScanButton`, `ScanMenuItems` | Scan (Command-R), Cancel (Command-period or Escape), and Reveal in Finder (Shift-Command-R). The Scan and Cancel button ends the scope line of `ScanControls`, and every action is in the Scan menu |
+| `ScanButton`, `ScanMenuItems` | Scan (Command-R), Cancel (Command-period or Escape), and Reveal in Finder (Shift-Command-R). The Scan and Cancel button ends the scope line of `ScanControls`, and all three are in the Scan menu |
 | `FilterBar` | The category filter with a count per category, and the count and total size of the rows shown |
-| `FindingsTable`, `FindingRow` | Size, name, location, category, risk, last used, and reason, sorted largest first by default. A lock marks a finding that needs administrator rights. A double-click or the context menu reveals the row in Finder |
+| `FindingsTable`, `FindingRow` | Size, name, location, category, risk, last used, and reason, sorted largest first by default. A lock marks a finding that needs administrator rights. A double-click or the context menu reveals the row under the pointer in Finder |
+| `EmptyFindingsView` | Over an empty table: no scan yet, a cancelled scan, or nothing to list |
 | `NotesView` | The locations that could not be read, with the Full Disk Access hint |
 
 ### Reference scripts
@@ -195,7 +205,10 @@ Planned work is written as executable prompts under [docs/prompts/](../prompts/R
 
 - **The script reports logical sizes.** `hd-janitor.py` sums `st_size` (`tree_info`, `Item.bytes`), so APFS clones and sparse files overstate the space a removal frees, and compressed files misstate it. Start at `tree_info`. The app reports allocated size.
 - **The app counts an APFS clone in full.** A finding's size matches `du`, so removing a file that shares its blocks with a clone frees less than the size shown. Start at `walk` in `FileWalker.swift`.
-- **The first scan after a restart is slow.** A Quick scan of a Mac with 64 GB of developer caches took 90 seconds on a cold disk cache and 10 seconds when repeated. The time goes to reading folder metadata from disk.
+- **An access time can be old although the file is in use.** macOS refreshes it when a file is run or memory-mapped, but an ordinary read refreshes it only when it is older than the modification time. A file that is read daily and never edited can therefore be listed as unused, with a reason that says it was not opened. Start at `walk` in `FileWalker.swift`.
+- **`needsAdmin` reads only the parent folder.** Moving a folder also needs write permission on the folder itself, so an app that root owns in `/Applications` is not marked. Start at `ScanContext.needsAdmin` in `DiskScanner.swift`.
+- **Findings that share a hard-linked file can trade its bytes.** They go to the finding that is read first, so a size can differ from scan to scan, and a small finding can drop below its minimum. Start at `HardLinks` in `FileWalker.swift`.
+- **The first scan after a restart is slow.** A Quick scan of a Mac with 64 GB of developer caches took 90 seconds on a cold disk cache and 5 to 10 seconds when repeated. The time goes to reading folder metadata from disk.
 - **Full Disk Access does not survive a rebuild.** `scripts/bundle.sh` seals the app with an ad hoc signature, which changes with every build, so macOS asks for the grant again. A stable signing identity fixes this; see the open question on signing.
 - **The app's views have no automated check.** The tests cover the core library and `ScanModel`. The layout, the table, the folder picker, and Reveal in Finder are verified by hand.
 - **Dependency directories are found only under `~/Code`.** `exclude-time-machine-cache.sh` leaves `node_modules`, `.next`, and `.venv` directories in other project folders in the backup. Start at the `find` call that extends `EXCLUDE_DIRS`.

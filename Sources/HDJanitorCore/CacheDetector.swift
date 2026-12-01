@@ -12,31 +12,36 @@ public struct CacheDetector: Detector {
 
     public func scan(_ context: ScanContext) async {
         let home = context.home
+        let scope = context.options.scope
         let rows = locations.map { (path: $0.resolved(home: home), row: $0) }
-            .filter { context.options.scope.contains($0.path, home: home, applications: context.applications) }
+        func isInScope(_ path: String) -> Bool {
+            scope.contains(path, home: home, applications: context.applications)
+        }
         // A row of its own inside another cache is the more specific one, so the outer cache leaves it out.
         let owned = Set(rows.filter { !$0.row.eachEntry }.map(\.path))
 
         var targets: [String: CacheLocation] = [:]
-        for (path, row) in rows where !row.eachEntry { targets[path] = row }
+        for (path, row) in rows where !row.eachEntry && isInScope(path) { targets[path] = row }
         for (path, row) in rows where row.eachEntry {
-            for name in entryNames(of: path, context: context) where targets[path + "/" + name] == nil {
-                targets[path + "/" + name] = row
-            }
+            // A picked folder can itself be one entry of a cache folder.
+            let found = isInScope(path) ? entries(of: path, context: context) : scope.roots(home: home).filter { split($0).parent == path }
+            for entry in found where targets[entry] == nil { targets[entry] = row }
         }
 
         await withDiscardingTaskGroup { group in
             for (path, row) in targets {
                 group.addTask {
                     var rules = context.walkRules()
-                    rules.skip = { candidate, _ in candidate != path && owned.contains(candidate) }
+                    rules.skip = { candidate, flags in
+                        (candidate != path && owned.contains(candidate)) || ProtectedLocations.isRestricted(flags)
+                    }
                     guard let item = await measure(path, rules: rules), !Task.isCancelled,
-                          item.fingerprint.size >= context.options.cacheMinimum else { return }
+                          item.size >= context.options.cacheMinimum else { return }
                     let inWorktree = isInsideGitWorktree(path, home: home)
                     context.report(Finding(
                         id: "cache:" + path, category: .cache,
                         items: [FindingItem(url: URL(filePath: path), fingerprint: item.fingerprint)],
-                        size: item.fingerprint.size, lastUsed: Date(nanoseconds: item.latestActivity),
+                        size: item.size, lastUsed: Date(nanoseconds: item.latestActivity),
                         risk: inWorktree ? .review : row.risk,
                         reason: inWorktree ? row.label + " inside a Git worktree" : row.label,
                         detector: id, needsAdmin: context.needsAdmin(path)))
@@ -45,21 +50,14 @@ public struct CacheDetector: Detector {
         }
     }
 
-    /// The visible files and folders directly inside a cache base.
-    private func entryNames(of path: String, context: ScanContext) -> [String] {
-        let descriptor = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard descriptor >= 0 else {
-            if errno != ENOENT { context.note(path, String(cString: strerror(errno))) }
-            return []
-        }
-        defer { close(descriptor) }
-        var names: [String] = []
-        let failure = readEntries(descriptor) { entry in
+    /// The visible files and folders directly inside a cache folder.
+    private func entries(of path: String, context: ScanContext) -> [String] {
+        var entries: [String] = []
+        context.walkRules().entries(of: path) { entry in
             guard entry.kind == .file || entry.kind == .directory, entry.name.pointee != UInt8(ascii: ".") else { return }
-            names.append(String(cString: entry.name))
+            entries.append(path + "/" + String(cString: entry.name))
         }
-        if failure != 0 { context.note(path, String(cString: strerror(failure))) }
-        return names
+        return entries
     }
 }
 

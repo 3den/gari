@@ -38,12 +38,13 @@ struct FindingsTable: View {
             }
             .width(min: 120, ideal: 320)
         }
-        .contextMenu(forSelectionType: FindingRow.ID.self) { selected in
-            if !selected.isEmpty {
-                Button("Reveal in Finder", action: model.revealSelection)
+        // The menu acts on the row under the pointer, which a right-click does not select.
+        .contextMenu(forSelectionType: FindingRow.ID.self) { clicked in
+            if !clicked.isEmpty {
+                Button("Reveal in Finder") { model.reveal(clicked) }
             }
-        } primaryAction: { _ in
-            model.revealSelection()
+        } primaryAction: { clicked in
+            model.reveal(clicked)
         }
         .overlay {
             EmptyFindingsView()

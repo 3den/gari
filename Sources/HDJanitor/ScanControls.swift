@@ -45,6 +45,7 @@ struct ScanControls: View {
                     Text(folderList)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                        .help(folderList)
                     Button("Choose…", action: chooseFolders)
                         .disabled(model.isScanning)
                 }

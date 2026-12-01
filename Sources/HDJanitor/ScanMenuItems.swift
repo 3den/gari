@@ -14,6 +14,6 @@ struct ScanMenuItems: View {
         Divider()
         Button("Reveal in Finder", action: model.revealSelection)
             .keyboardShortcut("r", modifiers: [.command, .shift])
-            .disabled(model.selection == nil)
+            .disabled(!model.canReveal)
     }
 }

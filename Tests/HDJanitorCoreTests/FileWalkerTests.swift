@@ -106,12 +106,49 @@ struct FileWalkerTests {
         #expect(tree.size / 1024 == kilobytes)
     }
 
-    @Test(arguments: ["Photos.photoslibrary", "Tool.app", "x.FRAMEWORK"])
+    @Test func entriesUnderSystemIntegrityProtectionAreSkipped() async throws {
+        var info = stat()
+        try #require(lstat("/bin/ls", &info) == 0 && ProtectedLocations.isRestricted(info.st_flags))
+
+        let tree = await walk("/bin", modified: 0, rules: WalkRules())
+
+        #expect(tree.size == 0)
+        #expect(tree.complete == false)
+    }
+
+    @Test func itemTheRulesSkipIsNotMeasured() async throws {
+        let file = try fixture.file("cache/blob.bin")
+        var rules = WalkRules()
+        rules.skip = { path, _ in path == file }
+
+        #expect(await measure(file, rules: rules) == nil)
+        #expect(await measure(fixture.path("cache"), rules: WalkRules()) != nil)
+    }
+
+    @Test func itemBehindALinkIsNotMeasured() async throws {
+        try fixture.file("real/cache/blob.bin")
+        try FileManager.default.createSymbolicLink(atPath: fixture.path("link"), withDestinationPath: fixture.path("real"))
+
+        #expect(await measure(fixture.path("link/cache"), rules: WalkRules()) == nil)
+        #expect(await measure(fixture.path("link"), rules: WalkRules()) == nil)
+        #expect(await measure(fixture.path("real/cache"), rules: WalkRules()) != nil)
+    }
+
+    // The last two come from the system's type registry, not from the table.
+    @Test(arguments: ["Photos.photoslibrary", "Tool.app", "x.FRAMEWORK", "Script.scptd", "Flow.workflow"])
     func packageNamesAreRecognized(name: String) {
         #expect(isPackage(name: name))
     }
 
-    @Test(arguments: ["Documents", ".app", "archive.zip", "noextension"])
+    @Test func homeFolderNamedLikeAPackageIsNotOne() {
+        #expect(isPackage(name: "jane.app"))
+        #expect(isPackage(name: "jane.app", in: "/Users") == false)
+        #expect(isInsidePackage("/Users/jane.app/Code") == false)
+        #expect(isInsidePackage("/Users/jane/Photos.photoslibrary/originals/0"))
+        #expect(isInsidePackage("/Users/jane/Photos.photoslibrary"))
+    }
+
+    @Test(arguments: ["Documents", ".app", "archive.zip", "noextension", "chart.js", "v1.2", "ends."])
     func ordinaryNamesAreNotPackages(name: String) {
         #expect(isPackage(name: name) == false)
     }

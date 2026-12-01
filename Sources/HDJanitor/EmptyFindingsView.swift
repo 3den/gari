@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// What the table shows before the first scan and when a scan finds nothing.
+/// What the table shows before the first scan, after a cancelled one, and when there is nothing to list.
 struct EmptyFindingsView: View {
     @Environment(ScanModel.self) private var model
 
@@ -11,12 +11,16 @@ struct EmptyFindingsView: View {
     }
 
     private var title: String {
-        model.hasScanned ? "Nothing Found" : "No Scan Yet"
+        if model.wasCancelled { "Scan Cancelled" } else if model.hasScanned { "Nothing Found" } else { "No Scan Yet" }
     }
 
     private var message: String {
-        model.hasScanned
-            ? "This scope and category hold nothing worth removing."
-            : "Choose what to scan, then click Scan. Scanning only reads; it changes nothing on disk."
+        if model.wasCancelled {
+            "The scan stopped before it finished."
+        } else if model.hasScanned {
+            "The last scan found nothing to list here."
+        } else {
+            "Choose what to scan, then click Scan. Scanning only reads; it changes nothing on disk."
+        }
     }
 }

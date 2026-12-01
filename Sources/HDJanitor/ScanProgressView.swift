@@ -12,6 +12,8 @@ struct ScanProgressView: View {
             Text("\(model.examined.formatted()) items examined")
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
+                // Counts arrive in large steps, so a small scan never has one.
+                .opacity(model.examined == 0 ? 0 : 1)
             Text(model.currentLocation)
                 .lineLimit(1)
                 .truncationMode(.middle)

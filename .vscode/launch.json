@@ -1,11 +1,10 @@
 {
   "configurations": [
-    
     {
       "type": "swift",
       "request": "launch",
       "args": [],
-      "cwd": "${workspaceFolder:scripts}",
+      "cwd": "${workspaceFolder:hdjanitor}",
       "name": "Debug HDJanitor",
       "target": "HDJanitor",
       "configuration": "debug",
@@ -15,7 +14,7 @@
       "type": "swift",
       "request": "launch",
       "args": [],
-      "cwd": "${workspaceFolder:scripts}",
+      "cwd": "${workspaceFolder:hdjanitor}",
       "name": "Release HDJanitor",
       "target": "HDJanitor",
       "configuration": "release",

@@ -93,4 +93,52 @@ struct CacheDetectorTests {
 
         #expect(result.findings.map(\.needsAdmin) == [true])
     }
+
+    @Test(arguments: [
+        CacheLocation(".tool/cache", "Tool cache"),
+        CacheLocation(".tool/cache", "Tool caches", eachEntry: true),
+        CacheLocation(".tool", "Tool caches", eachEntry: true),
+    ])
+    func locationBehindALinkIsNotScanned(location: CacheLocation) async throws {
+        let elsewhere = try Fixture()
+        try elsewhere.file("cache/blob.bin")
+        try FileManager.default.createSymbolicLink(atPath: fixture.path(".tool"), withDestinationPath: elsewhere.root)
+
+        let result = try await scan([location])
+
+        #expect(result.findings.isEmpty)
+        #expect(result.notes.isEmpty)
+    }
+
+    @Test func locationUnderSystemIntegrityProtectionIsNotScanned() async throws {
+        var info = stat()
+        try #require(lstat("/bin", &info) == 0 && ProtectedLocations.isRestricted(info.st_flags))
+
+        let result = try await scan([CacheLocation("/bin", "System folder")], minimum: 0)
+
+        #expect(result.findings.isEmpty)
+    }
+
+    @Test func pickedEntryOfACacheFolderIsACache() async throws {
+        let blob = try fixture.file("Library/Caches/com.example.one/data.bin")
+        try fixture.file("Library/Caches/com.example.two/data.bin")
+
+        let result = try await scan(
+            [CacheLocation("Library/Caches", "Application cache", eachEntry: true)],
+            scope: .folders([fixture.url("Library/Caches/com.example.one")]))
+
+        #expect(result.paths(under: fixture.root) == ["Library/Caches/com.example.one"])
+        #expect(result.findings.map(\.size) == [Fixture.allocated(blob)])
+    }
+
+    @Test func cacheFolderWhoseEntriesCannotBeReadIsNoted() async throws {
+        try fixture.file("Library/Caches/com.example.one/data.bin")
+        // Without search permission the names can be listed, but not the entries behind them.
+        chmod(fixture.path("Library/Caches"), 0o444)
+
+        let result = try await scan([CacheLocation("Library/Caches", "Application cache", eachEntry: true)])
+
+        #expect(result.findings.isEmpty)
+        #expect(result.notes.isEmpty == false)
+    }
 }

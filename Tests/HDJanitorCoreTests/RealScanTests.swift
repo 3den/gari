@@ -4,7 +4,7 @@ import Testing
 
 // These read the real disk, so they run only on request:
 //   HDJANITOR_BENCH=<folder> scripts/test.sh --filter RealScanTests
-//   HDJANITOR_REAL_SCAN=quick|home|disk scripts/test.sh --filter RealScanTests
+//   HDJANITOR_REAL_SCAN=quick|home|disk|<folder> scripts/test.sh --filter RealScanTests
 private let environment = ProcessInfo.processInfo.environment
 
 @Suite(.serialized)
@@ -55,6 +55,7 @@ struct RealScanTests {
         switch environment["HDJANITOR_REAL_SCAN"] {
         case "home": options.scope = .home
         case "disk": options.scope = .entireDisk
+        case let folder? where folder.hasPrefix("/"): options.scope = .folders([URL(filePath: folder)])
         default: options.scope = .quick
         }
         if let days = environment["HDJANITOR_DAYS"].flatMap(Int.init) { options.unusedAfterDays = days }
@@ -85,6 +86,17 @@ struct RealScanTests {
         let paths = findings.flatMap(\.items).map { $0.url.path(percentEncoded: false) }
         #expect(paths.contains { $0.hasPrefix("/System/") || $0.hasPrefix("/Volumes/") } == false)
         #expect(Set(findings.map(\.id)).count == findings.count, "every finding has its own identity")
+        let items = Set(paths)
+        #expect(items.count == paths.count, "no item is listed twice")
+        let nested = paths.filter { path in
+            sequence(first: split(path).parent) { $0 == "/" ? nil : split($0).parent }.contains(where: items.contains)
+        }
+        #expect(nested.isEmpty, "no item lies inside another")
+        let homePath = realPath(home.path(percentEncoded: false))
+        let elsewhere = (paths + result.notes.map { $0.location.path(percentEncoded: false) }).filter {
+            $0.hasPrefix("/Users/") && !isInside($0, homePath) && !isInside($0, "/Users/Shared")
+        }
+        #expect(elsewhere.allSatisfy { split($0).parent == "/Users" }, "another user's home is noted and never entered")
         if options.scope == .entireDisk {
             #expect(paths.contains { !$0.hasPrefix(home.path(percentEncoded: false)) })
             #expect(result.notes.isEmpty == false)

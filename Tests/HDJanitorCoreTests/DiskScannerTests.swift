@@ -13,12 +13,6 @@ private struct StubDetector: Detector {
     }
 }
 
-private func finding(_ path: String, size: Int64, items: [String]? = nil) -> Finding {
-    let print = Fingerprint(device: 0, inode: 0, size: size, modified: 0)
-    return Finding(id: "stub:" + path, category: .cache, items: (items ?? [path]).map { FindingItem(url: URL(filePath: $0), fingerprint: print) },
-                   size: size, risk: .safe, reason: "", detector: "stub", needsAdmin: false)
-}
-
 struct DiskScannerTests {
     let fixture: Fixture
 
@@ -42,12 +36,31 @@ struct DiskScannerTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func scanEndsWhenItsConsumerStops() async throws {
-        for index in 0..<200 { try fixture.file("d\(index)/f.bin", bytes: 10) }
+    func detectorsAreCancelledWhenTheirConsumerStops() async throws {
+        let detector = EndlessDetector()
 
-        for await _ in try fixture.scanner([CacheDetector(), UnusedItemDetector(appLastUsed: { _ in nil })]).scan(.fixture(.home)) {
-            break
-        }
+        for await _ in try fixture.scanner([detector]).scan(ScanOptions()) { break }
+
+        try await wait { detector.sawCancellation.withLock { $0 } }
+    }
+
+    @Test(arguments: [ScanScope.quick, .home])
+    func nothingOnAnotherDiskIsScanned(scope: ScanScope) async throws {
+        try fixture.file("cache/blob.bin")
+        try fixture.file("Downloads/old/x.bin")
+        try fixture.file("Apps/Old.app/Contents/x.bin")
+        fixture.age(days: 300)
+        let device = try #require(DiskScanner.device(of: fixture.root))
+        let detectors: [any Detector] = [
+            CacheDetector(locations: [CacheLocation("cache", "Cache")]),
+            UnusedItemDetector(junkFolders: [JunkFolder("Downloads", "Download")], cacheLocations: [], appLastUsed: { _ in .distantPast }),
+        ]
+        let scanner = DiskScanner(detectors: detectors, home: fixture.url(""), applications: fixture.url("Apps"), startupDevice: device &+ 1)
+
+        let result = try await scanner.run(.fixture(scope))
+
+        #expect(result.findings.isEmpty)
+        #expect(result.notes.isEmpty == false, "the owner sees why nothing is listed")
     }
 
     @Test func folderOnAnotherDeviceIsRejected() throws {
@@ -81,9 +94,10 @@ struct DiskScannerTests {
         #expect(scope.roots(home: fixture.root) == [fixture.path("a"), fixture.path("c")])
     }
 
-    @Test func homeScopeCoversTheHomeFolderAndApplications() {
-        #expect(ScanScope.home.roots(home: "/Users/me") == ["/Users/me", "/Applications"])
+    @Test func homeScopeWalksTheHomeFolderAndCoversApplications() {
+        #expect(ScanScope.home.roots(home: "/Users/me") == ["/Users/me"])
         #expect(ScanScope.home.contains("/Users/me/Library/Caches", home: "/Users/me"))
+        #expect(ScanScope.home.contains("/Applications", home: "/Users/me"))
         #expect(ScanScope.home.contains("/Library/Caches", home: "/Users/me") == false)
     }
 

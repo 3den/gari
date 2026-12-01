@@ -8,12 +8,16 @@ struct ProtectedLocationsTests {
     @Test(arguments: [
         "/System", "/System/Volumes/Data/Users/me", "/usr/bin", "/usr/lib/dyld", "/bin", "/sbin", "/dev",
         "/Volumes", "/Volumes/Backup/x", "/private/var/db/receipts", "/private/var/vm", "/.vol",
+        "/Users/other", "/Users/other/Public",
     ])
-    func operatingSystemLocationIsNeverEntered(path: String) {
+    func protectedLocationIsNeverEntered(path: String) {
         #expect(protected.covers(path))
     }
 
-    @Test(arguments: ["/", "/usr", "/usr/local", "/usr/local/bin/tool", "/Users/me", "/Library/Caches", "/private/var/log", "/opt/homebrew"])
+    @Test(arguments: [
+        "/", "/usr", "/usr/local", "/usr/local/bin/tool", "/Users", "/Users/me", "/Users/me/Code", "/Users/Shared/x",
+        "/Library/Caches", "/private/var/log", "/opt/homebrew",
+    ])
     func otherLocationIsEntered(path: String) {
         #expect(protected.covers(path) == false)
     }
@@ -24,6 +28,27 @@ struct ProtectedLocationsTests {
         #expect(protected.isNeverEntered("/Library/Apple", flags: restricted))
         #expect(protected.isNeverEntered("/Library/Apple", flags: 0) == false)
         #expect(protected.isNeverEntered("/usr", flags: restricted) == false, "the scan passes through /usr to reach /usr/local")
+    }
+
+    @Test func locationUnderSystemIntegrityProtectionIsCoveredWhateverTheTablesSay() throws {
+        var info = stat()
+        try #require(lstat("/bin", &info) == 0 && ProtectedLocations.isRestricted(info.st_flags))
+
+        #expect(ProtectedLocations().covers("/bin/ls"))
+    }
+
+    @Test func homeDeeperUnderUsersIsEntered() {
+        let nested = ProtectedLocations.standard(home: "/Users/students/me")
+
+        #expect(nested.covers("/Users/students/me/Code") == false)
+        #expect(nested.covers("/Users/other"))
+    }
+
+    @Test func onlyTheTopOfAnotherUsersHomeIsThatHome() {
+        #expect(protected.isAnotherHome("/Users/other"))
+        #expect(protected.isAnotherHome("/Users/other/Public") == false)
+        #expect(protected.isAnotherHome("/Users/me") == false)
+        #expect(protected.isAnotherHome("/Users/Shared") == false)
     }
 
     @Test(arguments: [

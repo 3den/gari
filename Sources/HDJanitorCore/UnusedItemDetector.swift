@@ -2,7 +2,9 @@ import Foundation
 
 /// The date Spotlight recorded for the last time an app was opened.
 public func spotlightLastUsed(_ app: URL) -> Date? {
-    NSMetadataItem(url: app)?.value(forAttribute: NSMetadataItemLastUsedDateKey) as? Date
+    // For an item Spotlight has not indexed, it answers with the modification date and has no use count.
+    guard let item = NSMetadataItem(url: app), item.value(forAttribute: "kMDItemUseCount") != nil else { return nil }
+    return item.value(forAttribute: NSMetadataItemLastUsedDateKey) as? Date
 }
 
 /// Reports heavy folders, groups of files, and apps that nobody has used since the cutoff.
@@ -32,17 +34,30 @@ public struct UnusedItemDetector: Detector {
         let appFolders = [context.applications, home + "/Applications"]
         // The cache detector owns its locations, so each byte lands in at most one finding.
         // Applications folders get their own pass, which reports apps and nothing else.
-        let excluded = Set([home + "/Library", home + "/.Trash"] + appFolders
-            + cacheLocations.map { $0.resolved(home: home) })
+        let caches = cacheLocations.map { (path: $0.resolved(home: home), eachEntry: $0.eachEntry) }
+        let excluded = Set([home + "/Library", home + "/.Trash"] + appFolders + caches.map(\.path))
         func isInScope(_ path: String) -> Bool {
             scope.contains(path, home: home, applications: context.applications)
+        }
+        /// A root the cache detector reports, as a location of its own or as one entry of a cache folder.
+        func isCache(_ path: String) -> Bool {
+            caches.contains { $0.path == path || ($0.eachEntry && $0.path == split(path).parent) }
         }
 
         var candidates: [String] = []
         var appRoots = appFolders.filter(isInScope)
-        for root in scope.roots(home: home, applications: context.applications) + junkFolders.map({ $0.resolved(home: home) })
+        for root in scope.roots(home: home) + junkFolders.map({ $0.resolved(home: home) })
         where isInScope(root) && !candidates.contains(root) && !appRoots.contains(root) {
-            if appFolders.contains(where: { isInside(root, $0) }) { appRoots.append(root) } else { candidates.append(root) }
+            if isCache(root) || isInside(root, home + "/.Trash") { continue }
+            if protected.covers(root) {
+                context.note(root, "HD Janitor never scans this folder")
+            } else if isInsidePackage(root) {
+                context.note(root, "Part of a package, which counts as one item")
+            } else if appFolders.contains(where: { isInside(root, $0) }) {
+                appRoots.append(root)
+            } else {
+                candidates.append(root)
+            }
         }
         // Drop a root that another root's walk already reaches.
         func reaches(_ root: String, _ target: String) -> Bool {
@@ -54,17 +69,17 @@ public struct UnusedItemDetector: Detector {
             }
             return true
         }
-        let roots = candidates.filter { root in
-            !protected.covers(root) && !candidates.contains { reaches($0, root) }
-        }
+        let roots = candidates.filter { root in !candidates.contains { reaches($0, root) } }
 
         var rules = context.walkRules()
         rules.cutoff = context.cutoff.nanoseconds
-        rules.skip = { path, flags in excluded.contains(path) || protected.isNeverEntered(path, flags: flags) }
+        rules.skip = { path, flags in
+            if protected.isAnotherHome(path) { context.note(path, "Another user's home folder") }
+            return excluded.contains(path) || protected.isNeverEntered(path, flags: flags)
+        }
         for root in roots {
-            var info = stat()
-            guard lstat(root, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { continue }
-            let pass = Pass(detector: self, context: context, protected: protected, roots: Set(roots), device: info.st_dev)
+            guard let info = rules.start(root), info.st_mode & S_IFMT == S_IFDIR else { continue }
+            let pass = Pass(detector: self, context: context, protected: protected, roots: Set(candidates), device: info.st_dev)
             rules.finish = { tree, directory in pass.finish(&tree, directory) }
             let modified = Int64(info.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(info.st_mtimespec.tv_nsec)
             _ = await walk(root, modified: modified, rules: rules)
@@ -80,16 +95,11 @@ public struct UnusedItemDetector: Detector {
     /// Reports the unused apps in an Applications folder and the folders inside it.
     /// Spotlight is asked first, so only an app that will be reported is sized.
     private func reportApps(in folder: String, depth: Int, context: ScanContext, rules: WalkRules) async {
-        let descriptor = open(folder, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard descriptor >= 0 else {
-            if errno != ENOENT { context.note(folder, String(cString: strerror(errno))) }
-            return
-        }
         var apps: [String] = []
         var folders: [String] = []
         let cutoff = context.cutoff.nanoseconds
-        _ = readEntries(descriptor) { entry in
-            guard entry.kind == .directory, entry.error == 0, !entry.isMountPoint, !entry.isPlaceholder else { return }
+        rules.entries(of: folder) { entry in
+            guard entry.kind == .directory, !entry.isMountPoint, !entry.isPlaceholder else { return }
             let name = String(cString: entry.name)
             guard !rules.skip(folder + "/" + name, entry.flags) else { return }
             if name.lowercased().hasSuffix(".app") {
@@ -99,16 +109,16 @@ public struct UnusedItemDetector: Detector {
                 folders.append(folder + "/" + name)
             }
         }
-        close(descriptor)
 
         for app in apps where !Task.isCancelled {
             // An app Spotlight has no date for is left alone too.
             guard let lastUsed = appLastUsed(URL(filePath: app)), lastUsed < context.cutoff,
                   let item = await measure(app, rules: rules), !Task.isCancelled,
-                  item.fingerprint.size >= context.options.heavyItemMinimum else { continue }
+                  // An app that updates itself changes inside its bundle, not the bundle folder's own date.
+                  item.fingerprint.modified < cutoff, item.size >= context.options.heavyItemMinimum else { continue }
             context.report(Finding(
                 id: "unused:" + app, category: .unusedApp,
-                items: [FindingItem(url: URL(filePath: app), fingerprint: item.fingerprint)], size: item.fingerprint.size,
+                items: [FindingItem(url: URL(filePath: app), fingerprint: item.fingerprint)], size: item.size,
                 lastUsed: lastUsed, risk: .caution,
                 reason: "Not opened in over \(context.options.unusedAfterDays) days, according to Spotlight",
                 detector: id, needsAdmin: context.needsAdmin(app)))
@@ -123,6 +133,7 @@ public struct UnusedItemDetector: Detector {
         let detector: UnusedItemDetector
         let context: ScanContext
         let protected: ProtectedLocations
+        /// Every folder the scan starts from, walked or reached by the walk of another.
         let roots: Set<String>
         let device: Int32
 
@@ -157,7 +168,7 @@ public struct UnusedItemDetector: Detector {
 
         private func item(_ folder: WalkedFolder) -> FindingItem {
             FindingItem(url: URL(filePath: folder.path), fingerprint: Fingerprint(
-                device: device, inode: folder.inode, size: folder.tree.size, modified: folder.tree.latestModification))
+                device: device, inode: folder.inode, size: folder.tree.allocated, modified: folder.tree.latestModification))
         }
 
         private func report(_ folder: WalkedFolder) {

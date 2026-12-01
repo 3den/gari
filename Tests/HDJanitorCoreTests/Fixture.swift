@@ -1,4 +1,5 @@
 import Foundation
+import os
 @testable import HDJanitorCore
 
 /// A throwaway tree under the temporary directory, removed when the fixture is released.
@@ -98,4 +99,30 @@ extension ScanOptions {
         options.cacheMinimum = 1
         return options
     }
+}
+
+func finding(_ path: String, size: Int64, items: [String]? = nil) -> Finding {
+    let print = Fingerprint(device: 0, inode: 0, size: size, modified: 0)
+    return Finding(id: "stub:" + path, category: .cache, items: (items ?? [path]).map { FindingItem(url: URL(filePath: $0), fingerprint: print) },
+                   size: size, risk: .safe, reason: "", detector: "stub", needsAdmin: false)
+}
+
+/// Reports one finding and one note, then runs until the scan is cancelled, or for ten seconds when that fails.
+struct EndlessDetector: Detector {
+    let id = "endless"
+    let title = "Endless"
+    let sawCancellation = OSAllocatedUnfairLock(initialState: false)
+
+    func scan(_ context: ScanContext) async {
+        context.report(finding("/found", size: 1))
+        context.note("/unreadable", "Permission denied")
+        try? await Task.sleep(for: .seconds(10))
+        sawCancellation.withLock { $0 = Task.isCancelled }
+    }
+}
+
+/// Polls until the condition holds. The test's time limit ends a wait that never does.
+@MainActor
+func wait(until condition: @MainActor () -> Bool) async throws {
+    while !condition() { try await Task.sleep(for: .milliseconds(5)) }
 }

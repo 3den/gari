@@ -15,7 +15,7 @@ struct NotesView: View {
                 }
                 .frame(height: 140)
             } label: {
-                Text("\(model.notes.count.formatted()) locations could not be read. To widen coverage, give HD Janitor Full Disk Access in System Settings › Privacy & Security.")
+                Text("\(model.notes.count.formatted()) \(model.notes.count == 1 ? "location" : "locations") could not be read. To widen coverage, give HD Janitor Full Disk Access in System Settings › Privacy & Security.")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
