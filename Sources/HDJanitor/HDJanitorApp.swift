@@ -3,16 +3,21 @@ import SwiftUI
 @main
 struct HDJanitorApp: App {
     @State private var model = ScanModel()
+    @State private var timeMachine = TimeMachineModel()
+    @AppStorage("section") private var section = WindowSection.findings
 
     var body: some Scene {
         Window("HD Janitor", id: "main") {
-            ContentView()
+            ContentView(section: $section)
                 .environment(model)
-                .frame(minWidth: 760, minHeight: 420)
+                .environment(timeMachine)
+                .frame(minWidth: 900, minHeight: 420)
         }
-        .defaultSize(width: 1100, height: 680)
+        .defaultSize(width: 1280, height: 680)
         .commands {
-            ScanCommands(model: model)
+            SectionCommands(section: $section)
+            ScanCommands(model: model, section: $section)
+            TimeMachineCommands(model: timeMachine, section: $section)
         }
     }
 }

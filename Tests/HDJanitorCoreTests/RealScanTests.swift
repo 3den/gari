@@ -5,6 +5,7 @@ import Testing
 // These read the real disk, so they run only on request:
 //   HDJANITOR_BENCH=<folder> scripts/test.sh --filter RealScanTests
 //   HDJANITOR_REAL_SCAN=quick|home|disk|<folder> scripts/test.sh --filter RealScanTests
+//   HDJANITOR_TIME_MACHINE=1 scripts/test.sh --filter RealScanTests
 private let environment = ProcessInfo.processInfo.environment
 
 @Suite(.serialized)
@@ -83,15 +84,20 @@ struct RealScanTests {
         }
         for note in result.notes.prefix(8) { print("  note: \(displayPath(note.location, home: home)): \(note.reason)") }
 
-        let paths = findings.flatMap(\.items).map { $0.url.path(percentEncoded: false) }
+        let paths = findings.flatMap(\.items).map(\.path)
         #expect(paths.contains { $0.hasPrefix("/System/") || $0.hasPrefix("/Volumes/") } == false)
         #expect(Set(findings.map(\.id)).count == findings.count, "every finding has its own identity")
         let items = Set(paths)
         #expect(items.count == paths.count, "no item is listed twice")
-        let nested = paths.filter { path in
+        // A file flagged in a tool cache lies inside that cache's own finding.
+        let flagged = Set(findings.filter { $0.category == .malware }.flatMap(\.items).map(\.path))
+        let nested = paths.filter { !flagged.contains($0) }.filter { path in
             sequence(first: split(path).parent) { $0 == "/" ? nil : split($0).parent }.contains(where: items.contains)
         }
         #expect(nested.isEmpty, "no item lies inside another")
+        let kept = findings.filter { $0.category == .duplicate }.flatMap(\.related).map { $0.path(percentEncoded: false) }
+        #expect(kept.allSatisfy { path in sequence(first: path) { $0 == "/" ? nil : split($0).parent }.allSatisfy { !items.contains($0) } },
+                "a kept copy lies in no finding")
         let homePath = realPath(home.path(percentEncoded: false))
         let elsewhere = (paths + result.notes.map { $0.location.path(percentEncoded: false) }).filter {
             $0.hasPrefix("/Users/") && !isInside($0, homePath) && !isInside($0, "/Users/Shared")
@@ -100,6 +106,33 @@ struct RealScanTests {
         if options.scope == .entireDisk {
             #expect(paths.contains { !$0.hasPrefix(home.path(percentEncoded: false)) })
             #expect(result.notes.isEmpty == false)
+        }
+    }
+
+    /// Reads statuses only. Nothing is excluded or included.
+    @Test(.enabled(if: environment["HDJANITOR_TIME_MACHINE"] != nil))
+    func timeMachineStatusesAgreeWithTheScript() async throws {
+        let script = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../reference/exclude-time-machine-cache.sh")
+        let report = await runProcess(URL(filePath: "/bin/zsh"), [script.path(percentEncoded: false), "--check"])
+        var expected: [String: BackupStatus] = [:]
+        for line in report.output.split(separator: "\n") {
+            let path = String(line.drop { $0 != "/" })
+            expected[path] = line.hasPrefix("[Excluded]") ? .excluded : line.hasPrefix("[Included]") ? .included : .unknown
+        }
+        try #require(expected.count > 10)
+
+        let timeMachine = TimeMachine()
+        let statuses = await timeMachine.statuses(of: Array(expected.keys))
+        #expect(statuses == expected)
+
+        let suggestions = await timeMachine.suggestions(excluded: [])
+        #expect(suggestions.allSatisfy { expected[$0.key] == nil || expected[$0.key] == $0.value })
+        print("TIME MACHINE \(expected.count) statuses agree: \(Dictionary(grouping: expected.values, by: \.self).mapValues(\.count))")
+        for (path, status) in suggestions { print("  suggested: \(displayPath(URL(filePath: path))) \(status)") }
+        do {
+            print("  excluded by path: \(try timeMachine.excluded().count)")
+        } catch {
+            print("  the exclude list: \(error)")
         }
     }
 }

@@ -42,6 +42,18 @@ final class Fixture {
         return path(relative)
     }
 
+    @discardableResult
+    func plist(_ relative: String, _ content: [String: Any]) throws -> String {
+        try folder((relative as NSString).deletingLastPathComponent)
+        try PropertyListSerialization.data(fromPropertyList: content, format: .binary, options: 0).write(to: url(relative))
+        return path(relative)
+    }
+
+    /// An app bundle that holds nothing but its identity.
+    func app(_ relative: String, id: String) throws {
+        try plist(relative + "/Contents/Info.plist", ["CFBundleIdentifier": id])
+    }
+
     /// Sets the access and modification times of the item, and of everything inside it, to `days` ago.
     func age(_ relative: String = "", days: Int) {
         let seconds = Int(Date.now.timeIntervalSince1970) - days * 86400

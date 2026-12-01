@@ -1,7 +1,7 @@
 import HDJanitorCore
 import SwiftUI
 
-/// The category filter, with a count for each category, and the total of what the table shows.
+/// The category filter, with a count for each category, the possible-malware count, and the total of what the table shows.
 struct FilterBar: View {
     @Environment(ScanModel.self) private var model
 
@@ -16,6 +16,13 @@ struct FilterBar: View {
                 }
             }
             .fixedSize()
+
+            // These findings are small, so the largest-first list buries them.
+            if model.malwareCount > 0 {
+                Button("\(model.malwareCount.formatted()) possible malware \(model.malwareCount == 1 ? "finding" : "findings")",
+                       systemImage: "exclamationmark.triangle", action: model.showMalware)
+                    .help("Show only the findings that may be malware")
+            }
 
             Spacer()
 

@@ -9,8 +9,7 @@ Let the owner select findings in the list and move them to the Trash, with a con
 ## Dependencies
 
 - `mvp/01`: the `Finding` contract with per-item fingerprints, risk tiers, and `needsAdmin`, the `ProtectedLocations` tables, and the findings table.
-
-It works on whatever detectors exist when it runs. The detectors from `mvp/02` need no extra work here.
+- `mvp/02`: the leftover, duplicate, and malware findings, and `readFile` in `FileReader.swift`.
 
 ## Read first
 
@@ -29,7 +28,7 @@ It works on whatever detectors exist when it runs. The detectors from `mvp/02` n
 ### Confirmation
 
 - A Move to Trash control opens a confirmation that totals the selection by risk tier.
-- `review` items are listed by name. A grouped finding, such as 340 unused files in one folder, is shown as its folder and file count, not one line per file.
+- `review` items are listed by name. A grouped finding, such as 340 unused files in one folder, is shown as its folder and file count, not one line per file. A leftover or duplicate finding lists each item's path, because the folder its items share can be `~` or `/`.
 - `caution` items need a second, explicit acknowledgement that names each one.
 - For a selected launch item, say that moving the file does not stop a job that is already loaded until the next logout or restart.
 
@@ -40,7 +39,8 @@ Put the move in the core library, behind a protocol for the Trash operation so t
 1. Refuse protected locations: the volume root, the home directory, `~/Library`, a top-level personal folder as a whole, the running app, and anything reached through a symbolic link. Take the never-entered and never-reported-whole tables from `ProtectedLocations`, and add `~/Library` and the running app.
 2. Compare the item with its scan-time fingerprint. An item that changed since the scan is skipped.
 3. Check that it is not in use: no other process has the item, or anything inside it, open, and an app bundle is not running. Port the open-file snapshot from `file_activity` and `Activity.block`. When the snapshot cannot be read, skip the item as unverified.
-4. Move it to the Trash with a system API that keeps Finder's Put Back working. Confirm that manually, and choose the API on that basis.
+4. For a duplicate, compare the item again with a kept copy from `related`, through `readFile`. When no kept copy is there with the same content, skip the item. A finding has no fingerprint for `related`, so nothing else notices that the kept copy was deleted or edited after the scan.
+5. Move it to the Trash with a system API that keeps Finder's Put Back working. Confirm that manually, and choose the API on that basis.
 
 Rules that hold throughout:
 
@@ -52,6 +52,7 @@ Rules that hold throughout:
 ### Results
 
 - Report each item as moved or skipped with its reason, plus the count and size moved.
+- A malware item can lie inside a cache finding. When that cache was moved in the same batch, report the item as moved with its cache.
 - Remove fully moved findings from the list. A finding with some items left shows what remains.
 - Say that the space is released when the Trash is emptied, and offer to open the Trash.
 
@@ -65,7 +66,7 @@ Rules that hold throughout:
 ## Acceptance
 
 - `swift build` and `scripts/test.sh` pass.
-- Tests use fixture trees and the replaceable Trash operation and cover: a `needsAdmin` finding is not selectable and is left out of select-all; a file or folder changed since the scan is skipped; an item replaced by a symbolic link is skipped; an open file is skipped; each protected location is refused; an unreadable open-file snapshot skips everything; a failing Trash operation leaves the item in place; a mixed batch reports per-item results; cancellation stops after the current item.
+- Tests use fixture trees and the replaceable Trash operation and cover: a `needsAdmin` finding is not selectable and is left out of select-all; a file or folder changed since the scan is skipped; an item replaced by a symbolic link is skipped; an open file is skipped; each protected location is refused; an unreadable open-file snapshot skips everything; a duplicate whose kept copy is gone or changed is skipped; a malware item inside a cache moved in the same batch is reported as moved; a failing Trash operation leaves the item in place; a mixed batch reports per-item results; cancellation stops after the current item.
 - By hand: scan, select one safe cache and one test file, and move them. Both are in the Trash, Put Back in Finder restores them, and the list and totals update.
 - By hand: select a `caution` finding and confirm that the second acknowledgement is required.
 

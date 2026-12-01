@@ -152,4 +152,35 @@ struct FileWalkerTests {
     func ordinaryNamesAreNotPackages(name: String) {
         #expect(isPackage(name: name) == false)
     }
+
+    @Test func eachFileIsVisitedWithItsLengthAndItsFolder() async throws {
+        try fixture.file("a.bin", bytes: 5000)
+        try fixture.file("sub/b.bin", bytes: 70_001)
+        try FileManager.default.createSymbolicLink(atPath: fixture.path("link"), withDestinationPath: fixture.path("a.bin"))
+        let visited = OSAllocatedUnfairLock(initialState: [String: Int64]())
+        var rules = WalkRules()
+        rules.file = { folder, entry in
+            let path = folder + "/" + String(cString: entry.name)
+            let length = entry.length
+            visited.withLock { $0[path] = length }
+        }
+
+        _ = await walkRoot(rules: rules)
+
+        #expect(visited.withLock { $0 } == [fixture.path("a.bin"): 5000, fixture.path("sub/b.bin"): 70_001])
+    }
+
+    @Test func fileAnotherDetectorReportedIsLeftOut() async throws {
+        let kept = try fixture.file("a.bin", bytes: 5000)
+        let reported = try fixture.file("b.bin", bytes: 90_000)
+        var info = stat()
+        try #require(lstat(reported, &info) == 0)
+        var rules = WalkRules()
+        rules.skipFiles = [info.st_ino]
+
+        let tree = await walkRoot(rules: rules)
+
+        #expect(tree.size == Fixture.allocated(kept))
+        #expect(tree.complete == false, "a folder with a reported file inside is never reported whole")
+    }
 }

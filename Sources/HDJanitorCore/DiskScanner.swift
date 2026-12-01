@@ -31,6 +31,46 @@ public enum ScanRefusal: Error, Hashable {
     case notOnStartupDisk(URL)
 }
 
+/// The items each detector of a scan has reported, so that another detector can leave them out.
+final class ReportedItems: Sendable {
+    private struct State {
+        var items: [String: [FindingItem]] = [:]
+        var running: Set<String>
+        var waiting: [String: [CheckedContinuation<Void, Never>]] = [:]
+    }
+    private let state: OSAllocatedUnfairLock<State>
+
+    init(detectors: [String]) {
+        state = OSAllocatedUnfairLock(initialState: State(running: Set(detectors)))
+    }
+
+    func add(_ items: [FindingItem], by detector: String) {
+        state.withLock { $0.items[detector, default: []] += items }
+    }
+
+    /// Called when a detector's scan returns, which it also does when cancelled. Lets the waiting ones continue.
+    func finish(_ detector: String) {
+        let waiting = state.withLock { state in
+            state.running.remove(detector)
+            return state.waiting.removeValue(forKey: detector) ?? []
+        }
+        for continuation in waiting { continuation.resume() }
+    }
+
+    /// Waits until the detector is done. One that is not part of the scan has reported nothing.
+    func items(of detector: String) async -> [FindingItem] {
+        await withCheckedContinuation { continuation in
+            let waits = state.withLock { state in
+                guard state.running.contains(detector) else { return false }
+                state.waiting[detector, default: []].append(continuation)
+                return true
+            }
+            if !waits { continuation.resume() }
+        }
+        return state.withLock { $0.items[detector] ?? [] }
+    }
+}
+
 /// What a detector needs for one scan: the options, the home folder, and where to send results.
 public struct ScanContext: Sendable {
     public let options: ScanOptions
@@ -42,12 +82,13 @@ public struct ScanContext: Sendable {
     let detector: String
     let device: Int32
     let links: HardLinks
+    private let reported: ReportedItems
     private let send: @Sendable (ScanEvent) -> Void
     private let notes: OSAllocatedUnfairLock<Set<ScanNote>>
     private let examined: OSAllocatedUnfairLock<Int>
 
     init(options: ScanOptions, home: String, applications: String, started: Date, detector: String, device: Int32,
-         links: HardLinks, notes: OSAllocatedUnfairLock<Set<ScanNote>>, send: @escaping @Sendable (ScanEvent) -> Void) {
+         links: HardLinks, reported: ReportedItems, notes: OSAllocatedUnfairLock<Set<ScanNote>>, send: @escaping @Sendable (ScanEvent) -> Void) {
         self.options = options
         self.home = home
         self.applications = applications
@@ -55,6 +96,7 @@ public struct ScanContext: Sendable {
         self.detector = detector
         self.device = device
         self.links = links
+        self.reported = reported
         self.notes = notes
         self.send = send
         self.examined = OSAllocatedUnfairLock(initialState: 0)
@@ -66,7 +108,15 @@ public struct ScanContext: Sendable {
     }
 
     public func report(_ finding: Finding) {
+        reported.add(finding.items, by: detector)
         send(.finding(finding))
+    }
+
+    /// Waits until the other detectors finish, and returns what they reported. Two detectors must never wait for each other.
+    func items(reportedBy detectors: [String]) async -> [FindingItem] {
+        var items: [FindingItem] = []
+        for detector in detectors { items += await reported.items(of: detector) }
+        return items
     }
 
     /// Records a location the scan could not read. A repeated note is sent once.
@@ -104,7 +154,9 @@ public struct DiskScanner: Sendable {
     let startupDevice: Int32
 
     /// The defaults are the current user's home, `/Applications`, and the device of `/`. Tests pass fixtures.
-    public init(detectors: [any Detector] = [CacheDetector(), UnusedItemDetector()], home: URL = .homeDirectory,
+    public init(detectors: [any Detector] = [
+        CacheDetector(), UnusedItemDetector(), LeftoverDetector(), DuplicateDetector(), MalwareDetector(),
+    ], home: URL = .homeDirectory,
                 applications: URL = URL(filePath: "/Applications"), startupDevice: Int32? = nil) {
         self.detectors = detectors
         self.applications = realPath(applications.path(percentEncoded: false))
@@ -134,6 +186,7 @@ public struct DiskScanner: Sendable {
         let (stream, continuation) = AsyncStream.makeStream(of: ScanEvent.self)
         let started = Date.now
         let links = HardLinks()
+        let reported = ReportedItems(detectors: detectors.map(\.id))
         let notes = OSAllocatedUnfairLock(initialState: Set<ScanNote>())
         let task = Task { [detectors, home, applications, startupDevice] in
             await withDiscardingTaskGroup { group in
@@ -142,7 +195,8 @@ public struct DiskScanner: Sendable {
                         continuation.yield(.started(detector: detector.id))
                         await detector.scan(ScanContext(
                             options: options, home: home, applications: applications, started: started, detector: detector.id,
-                            device: startupDevice, links: links, notes: notes, send: { continuation.yield($0) }))
+                            device: startupDevice, links: links, reported: reported, notes: notes, send: { continuation.yield($0) }))
+                        reported.finish(detector.id)
                         continuation.yield(.finished(detector: detector.id))
                     }
                 }

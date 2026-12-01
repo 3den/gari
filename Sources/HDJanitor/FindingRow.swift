@@ -22,7 +22,13 @@ struct FindingRow: Identifiable, Equatable {
             name = sanitized(url.lastPathComponent)
             location = displayPath(url.deletingLastPathComponent())
         } else {
-            name = "\(finding.items.count.formatted()) files"
+            let count = finding.items.count.formatted()
+            let first = finding.items.first?.url.lastPathComponent ?? ""
+            name = switch finding.category {
+            case .leftover: "\(sanitized(LeftoverDetector.bundleID(of: first) ?? first)) (\(count) items)"
+            case .duplicate: "\(sanitized(first)) (\(count) copies)"
+            default: "\(count) files"
+            }
             location = displayPath(finding.location)
         }
         category = finding.category.title

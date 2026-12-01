@@ -35,7 +35,8 @@ public struct UnusedItemDetector: Detector {
         // The cache detector owns its locations, so each byte lands in at most one finding.
         // Applications folders get their own pass, which reports apps and nothing else.
         let caches = cacheLocations.map { (path: $0.resolved(home: home), eachEntry: $0.eachEntry) }
-        let excluded = Set([home + "/Library", home + "/.Trash"] + appFolders + caches.map(\.path))
+        let launchFolders = launchItemFolders.resolved(home: home)
+        let excluded = Set([home + "/Library", home + "/.Trash"] + appFolders + caches.map(\.path) + launchFolders)
         func isInScope(_ path: String) -> Bool {
             scope.contains(path, home: home, applications: context.applications)
         }
@@ -48,11 +49,9 @@ public struct UnusedItemDetector: Detector {
         var appRoots = appFolders.filter(isInScope)
         for root in scope.roots(home: home) + junkFolders.map({ $0.resolved(home: home) })
         where isInScope(root) && !candidates.contains(root) && !appRoots.contains(root) {
-            if isCache(root) || isInside(root, home + "/.Trash") { continue }
-            if protected.covers(root) {
-                context.note(root, "HD Janitor never scans this folder")
-            } else if isInsidePackage(root) {
-                context.note(root, "Part of a package, which counts as one item")
+            if isCache(root) || isInside(root, home + "/.Trash") || launchFolders.contains(root) { continue }
+            if let refusal = protected.refusal(of: root) {
+                context.note(root, refusal)
             } else if appFolders.contains(where: { isInside(root, $0) }) {
                 appRoots.append(root)
             } else {
@@ -71,18 +70,22 @@ public struct UnusedItemDetector: Detector {
         }
         let roots = candidates.filter { root in !candidates.contains { reaches($0, root) } }
 
+        // What an uninstalled app left behind is listed as that.
+        let leftovers = await context.items(reportedBy: ["leftovers"])
+        let leftoverPaths = Set(leftovers.map(\.path))
         var rules = context.walkRules()
         rules.cutoff = context.cutoff.nanoseconds
+        rules.skipFiles = Set(leftovers.map(\.fingerprint.inode))
         rules.skip = { path, flags in
             if protected.isAnotherHome(path) { context.note(path, "Another user's home folder") }
-            return excluded.contains(path) || protected.isNeverEntered(path, flags: flags)
+            return excluded.contains(path) || leftoverPaths.contains(path) || protected.isNeverEntered(path, flags: flags)
         }
         for root in roots {
             guard let info = rules.start(root), info.st_mode & S_IFMT == S_IFDIR else { continue }
-            let pass = Pass(detector: self, context: context, protected: protected, roots: Set(candidates), device: info.st_dev)
+            let pass = Pass(detector: self, context: context, protected: protected, roots: Set(candidates), device: info.st_dev,
+                            skipFiles: rules.skipFiles)
             rules.finish = { tree, directory in pass.finish(&tree, directory) }
-            let modified = Int64(info.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(info.st_mtimespec.tv_nsec)
-            _ = await walk(root, modified: modified, rules: rules)
+            _ = await walk(root, modified: info.st_mtimespec.nanoseconds, rules: rules)
         }
 
         var appRules = context.walkRules()
@@ -136,6 +139,7 @@ public struct UnusedItemDetector: Detector {
         /// Every folder the scan starts from, walked or reached by the walk of another.
         let roots: Set<String>
         let device: Int32
+        let skipFiles: Set<UInt64>
 
         var cutoff: Int64 { context.cutoff.nanoseconds }
         var minimum: Int64 { context.options.heavyItemMinimum }
@@ -180,7 +184,7 @@ public struct UnusedItemDetector: Detector {
         }
 
         private func reportFiles(in directory: WalkedDirectory) {
-            let files = oldFiles(in: directory.path, cutoff: cutoff, device: device)
+            let files = oldFiles(in: directory.path, cutoff: cutoff, device: device, skipping: skipFiles)
             guard !files.isEmpty else { return }
             let prefix = directory.path == "/" ? "/" : directory.path + "/"
             let items = files.map { FindingItem(url: URL(filePath: prefix + $0.name), fingerprint: $0.fingerprint) }

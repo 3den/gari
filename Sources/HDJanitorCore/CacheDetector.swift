@@ -27,9 +27,12 @@ public struct CacheDetector: Detector {
             let found = isInScope(path) ? entries(of: path, context: context) : scope.roots(home: home).filter { split($0).parent == path }
             for entry in found where targets[entry] == nil { targets[entry] = row }
         }
+        // A cache that an uninstalled app left behind is listed with the rest of that app's data.
+        for item in await context.items(reportedBy: ["leftovers"]) { targets[item.path] = nil }
+        let remaining = targets
 
         await withDiscardingTaskGroup { group in
-            for (path, row) in targets {
+            for (path, row) in remaining {
                 group.addTask {
                     var rules = context.walkRules()
                     rules.skip = { candidate, flags in

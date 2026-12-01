@@ -1,21 +1,23 @@
 import SwiftUI
 
 struct ContentView: View {
-    @Environment(ScanModel.self) private var model
+    @Binding var section: WindowSection
 
     var body: some View {
-        @Bindable var model = model
-        VStack(spacing: 0) {
-            ScanControls()
-            Divider()
-            FilterBar()
-            FindingsTable()
-            NotesView()
+        NavigationSplitView {
+            List(selection: $section) {
+                ForEach(WindowSection.allCases) { choice in
+                    Label(choice.title, systemImage: choice.symbol)
+                        .tag(choice)
+                }
+            }
+            .navigationSplitViewColumnWidth(min: 150, ideal: 170, max: 260)
+        } detail: {
+            switch section {
+            case .findings: FindingsView()
+            case .timeMachine: TimeMachineView()
+            }
         }
-        .alert("HD Janitor cannot scan this", isPresented: $model.isShowingRefusal) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(model.refusal ?? "")
-        }
+        .navigationTitle(section.title)
     }
 }

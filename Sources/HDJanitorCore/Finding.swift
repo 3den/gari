@@ -40,6 +40,8 @@ public struct FindingItem: Sendable, Hashable {
         self.url = url
         self.fingerprint = fingerprint
     }
+
+    var path: String { url.path(percentEncoded: false) }
 }
 
 public struct Finding: Sendable, Hashable, Identifiable {
@@ -86,6 +88,11 @@ extension Finding {
             common = Array(zip(common, other).prefix { $0 == $1 }.map(\.0))
         }
         return URL(filePath: NSString.path(withComponents: common), directoryHint: .isDirectory)
+    }
+
+    /// What Reveal in Finder shows. The items of a leftover or a duplicate can lie far apart, so each one is shown.
+    public var revealed: [URL] {
+        category == .leftover || category == .duplicate ? items.map(\.url) : [location]
     }
 }
 

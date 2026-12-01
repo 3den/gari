@@ -71,6 +71,14 @@ final class ScanModel {
         counts.values.reduce(0, +)
     }
 
+    var malwareCount: Int {
+        counts[.malware] ?? 0
+    }
+
+    func showMalware() {
+        filter = .malware
+    }
+
     func scan() {
         guard canScan else { return }
         var options = ScanOptions()
@@ -127,7 +135,7 @@ final class ScanModel {
     }
 
     func reveal(_ ids: Set<FindingRow.ID>) {
-        let urls = visibleRows.filter { ids.contains($0.id) }.map(\.finding.location)
+        let urls = visibleRows.filter { ids.contains($0.id) }.flatMap(\.finding.revealed)
         if !urls.isEmpty { showInFinder(urls) }
     }
 

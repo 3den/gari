@@ -141,4 +141,22 @@ struct CacheDetectorTests {
         #expect(result.findings.isEmpty)
         #expect(result.notes.isEmpty == false)
     }
+
+    @Test func entryThatIsALeftoverIsNotACache() async throws {
+        try fixture.app("Apps/Installed.app", id: "com.example.Installed")
+        try fixture.file("Library/Caches/com.example.Gone/data.bin")
+        fixture.age("Library", days: 300)
+        try fixture.file("Library/Caches/com.example.InUse/data.bin")
+        try fixture.file("Library/Caches/com.example.Installed/data.bin")
+        let caches = CacheDetector(locations: [CacheLocation("Library/Caches", "Application cache", eachEntry: true)])
+        let leftovers = LeftoverDetector(spotlightIDs: { [] })
+
+        let result = try await fixture.scanner([caches, leftovers]).run(.fixture(.home))
+
+        #expect(result.findings.map(\.id).sorted() == [
+            "cache:" + fixture.path("Library/Caches/com.example.InUse"),
+            "cache:" + fixture.path("Library/Caches/com.example.Installed"),
+            "leftover:com.example.gone",
+        ])
+    }
 }

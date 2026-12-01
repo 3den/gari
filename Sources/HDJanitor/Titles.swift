@@ -44,3 +44,32 @@ extension ScanRefusal {
         }
     }
 }
+
+extension BackupStatus {
+    var title: String {
+        switch self {
+        case .included: "Backed Up"
+        case .excluded: "Excluded"
+        case .missing: "Not on Disk"
+        case .unknown: "Unknown"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .included: "externaldrive.badge.timemachine"
+        case .excluded: "minus.circle"
+        case .missing: "questionmark.folder"
+        case .unknown: "questionmark.circle"
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .included: "Time Machine backs this folder up."
+        case .excluded: "Time Machine leaves this folder out."
+        case .missing: "Excluded by its path. There is no folder there now."
+        case .unknown: "The check failed, so this folder cannot be picked. Refresh to check again."
+        }
+    }
+}

@@ -1,6 +1,6 @@
 import Darwin
 
-/// A place that collects caches or logs. `mvp/03` reads this table for Time Machine candidates.
+/// A place that collects caches or logs. The Time Machine view also suggests these places.
 public struct CacheLocation: Sendable, Hashable {
     /// Relative to the home folder unless it starts with `/`.
     public var path: String
@@ -57,6 +57,37 @@ public struct CacheLocation: Sendable, Hashable {
             guard confstr(_CS_DARWIN_USER_CACHE_DIR, buffer.baseAddress, buffer.count) > 0 else { return nil }
             return realPath(String(cString: buffer.baseAddress!))
         }
+    }
+}
+
+/// Folders that apps fill with entries named after their bundle ID. Adding a folder is one row.
+public let appDataFolders = [
+    "Library/Application Support", "Library/Containers", "Library/Saved Application State", "Library/Preferences",
+    "Library/HTTPStorages", "Library/Caches",
+    "/Library/Application Support", "/Library/Caches", "/Library/Preferences", "/Library/PrivilegedHelperTools",
+]
+
+/// Folders of dependencies and build products, which hold copies on purpose.
+public let generatedFolders: Set<String> = [
+    "node_modules", "bower_components", "vendor", "Pods", "Carthage", "venv", "__pycache__", "site-packages",
+    "target", "build", "dist", "DerivedData",
+]
+
+/// Folders that a tool downloads or rebuilds, and that hold no settings, keys, or projects of the owner. The Time Machine
+/// view suggests them beside the cache locations. Adding a folder is one row.
+public let backupFolders = [
+    "/opt/homebrew/Cellar", "Library/Developer/CoreSimulator/Caches", "Library/Caches", "Library/Logs", ".cache", ".npm",
+    ".pnpm-store", ".vscode/extensions", ".cursor/extensions", ".nvm/versions", ".pyenv/versions", ".rustup/toolchains",
+    ".bun/install/cache", ".ollama/models",
+]
+
+/// Folders that hold launch items.
+public let launchItemFolders = ["Library/LaunchAgents", "/Library/LaunchAgents", "/Library/LaunchDaemons"]
+
+extension [String] {
+    /// The rows of a folder table as paths. A row is relative to the home folder unless it starts with `/`.
+    func resolved(home: String) -> [String] {
+        map { $0.hasPrefix("/") ? $0 : home + "/" + $0 }
     }
 }
 

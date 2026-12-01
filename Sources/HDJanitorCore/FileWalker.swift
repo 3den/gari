@@ -3,7 +3,7 @@ import os
 import UniformTypeIdentifiers
 
 // Metadata only: the walk never follows a link, never crosses a mount point, never opens a
-// cloud placeholder (which would download it), and never reads file contents.
+// cloud placeholder (which would download it), and never reads file contents. `FileReader.swift` does that.
 
 /// One directory entry. `name` is valid only inside the callback that receives it.
 struct DirectoryEntry {
@@ -13,6 +13,8 @@ struct DirectoryEntry {
     var kind = Kind.other
     var flags: UInt32 = 0
     var allocated: Int64 = 0
+    /// Bytes of content. It differs from `allocated` for a compressed or sparse file.
+    var length: Int64 = 0
     /// Nanoseconds since 1970.
     var modified: Int64 = 0
     var accessed: Int64 = 0
@@ -36,6 +38,7 @@ private let commonFileID: UInt32 = 0x0200_0000
 private let directoryMountStatus: UInt32 = 0x0000_0004
 private let fileLinkCount: UInt32 = 0x0000_0001
 private let fileAllocated: UInt32 = 0x0000_0004
+private let fileLength: UInt32 = 0x0000_0200
 
 /// Opens a folder to read its entries. A link anywhere in the path is refused, so a linked parent cannot lead the scan
 /// to another disk. Returns a negative number, with `errno` set, when it fails.
@@ -51,7 +54,7 @@ func readEntries(_ descriptor: Int32, _ body: (DirectoryEntry) -> Void) -> Int32
     request.commonattr = commonReturned | commonError | commonName | commonObjectType
         | commonModified | commonAccessed | commonFlags | commonFileID
     request.dirattr = directoryMountStatus
-    request.fileattr = fileLinkCount | fileAllocated
+    request.fileattr = fileLinkCount | fileAllocated | fileLength
 
     return withUnsafeTemporaryAllocation(byteCount: 64 * 1024, alignment: 8) { buffer in
         while true {
@@ -70,6 +73,16 @@ func readEntries(_ descriptor: Int32, _ body: (DirectoryEntry) -> Void) -> Int32
     }
 }
 
+extension timespec {
+    var nanoseconds: Int64 { Int64(tv_sec) * 1_000_000_000 + Int64(tv_nsec) }
+}
+
+extension Fingerprint {
+    init(file info: stat) {
+        self.init(device: info.st_dev, inode: info.st_ino, size: Int64(info.st_blocks) * 512, modified: info.st_mtimespec.nanoseconds)
+    }
+}
+
 /// Attributes are packed in the order of their bits, 4-byte aligned, after the length and the returned set.
 private func parse(_ start: UnsafeRawPointer) -> DirectoryEntry {
     var field = start + MemoryLayout<UInt32>.size
@@ -77,7 +90,6 @@ private func parse(_ start: UnsafeRawPointer) -> DirectoryEntry {
         defer { field += MemoryLayout<T>.size }
         return field.loadUnaligned(as: type)
     }
-    func nanoseconds(_ time: timespec) -> Int64 { Int64(time.tv_sec) * 1_000_000_000 + Int64(time.tv_nsec) }
 
     let returned = take(attribute_set_t.self)
     let error = returned.commonattr & commonError != 0 ? take(UInt32.self) : 0
@@ -93,8 +105,8 @@ private func parse(_ start: UnsafeRawPointer) -> DirectoryEntry {
         default: entry.kind = .other
         }
     }
-    if returned.commonattr & commonModified != 0 { entry.modified = nanoseconds(take(timespec.self)) }
-    if returned.commonattr & commonAccessed != 0 { entry.accessed = nanoseconds(take(timespec.self)) }
+    if returned.commonattr & commonModified != 0 { entry.modified = take(timespec.self).nanoseconds }
+    if returned.commonattr & commonAccessed != 0 { entry.accessed = take(timespec.self).nanoseconds }
     if returned.commonattr & commonFlags != 0 { entry.flags = take(UInt32.self) }
     if returned.commonattr & commonFileID != 0 { entry.inode = take(UInt64.self) }
     if returned.dirattr & directoryMountStatus != 0 {
@@ -102,6 +114,7 @@ private func parse(_ start: UnsafeRawPointer) -> DirectoryEntry {
     }
     if returned.fileattr & fileLinkCount != 0 { entry.links = take(UInt32.self) }
     if returned.fileattr & fileAllocated != 0 { entry.allocated = take(Int64.self) }
+    if returned.fileattr & fileLength != 0 { entry.length = take(Int64.self) }
     return entry
 }
 
@@ -150,6 +163,10 @@ struct WalkRules: Sendable {
     /// Entries the walk leaves alone: never-entered locations and what another detector owns.
     var skip: @Sendable (_ path: String, _ flags: UInt32) -> Bool = { _, _ in false }
     var note: @Sendable (_ path: String, _ reason: String) -> Void = { _, _ in }
+    /// Files another detector reported, by inode. The walk leaves them alone like a skipped folder.
+    var skipFiles: Set<UInt64> = []
+    /// Called for each file the walk counts, with the folder that holds it.
+    var file: (@Sendable (_ folder: String, _ entry: DirectoryEntry) -> Void)?
     /// Called after each folder is read, with the number of entries it held.
     var examined: @Sendable (_ count: Int, _ path: String) -> Void = { _, _ in }
     /// Called for each folder outside a package once its subfolders are done. It may clear `complete`.
@@ -222,6 +239,14 @@ func isInsidePackage(_ path: String) -> Bool {
     return path != "/" && (isPackage(name: name, in: parent) || isInsidePackage(parent))
 }
 
+extension ProtectedLocations {
+    /// Why the scan does not walk a folder the owner chose, or nil when it does.
+    func refusal(of root: String) -> String? {
+        if covers(root) { return "HD Janitor never scans this folder" }
+        return isInsidePackage(root) ? "Part of a package, which counts as one item" : nil
+    }
+}
+
 private let registeredPackages = OSAllocatedUnfairLock(initialState: [String: Bool]())
 
 /// Whether macOS or an app on this Mac declares the extension as a package. Looked up once per extension.
@@ -271,10 +296,11 @@ func walk(_ path: String, modified: Int64, insidePackage: Bool = false, rules: W
                 path: prefix + name, inode: entry.inode, modified: entry.modified,
                 isPackage: isPackage(name: name, in: path), tree: Subtree()))
         case .file:
-            if entry.isPlaceholder || ProtectedLocations.isRestricted(entry.flags) {
+            if entry.isPlaceholder || ProtectedLocations.isRestricted(entry.flags) || rules.skipFiles.contains(entry.inode) {
                 tree.complete = false
                 return
             }
+            rules.file?(path, entry)
             let bytes = entry.links > 1 && !rules.links.isFirstSighting(entry.inode) ? 0 : entry.allocated
             let activity = max(entry.modified, entry.accessed)
             tree.size += bytes
@@ -342,15 +368,14 @@ func measure(_ path: String, rules: WalkRules) async -> WalkedItem? {
     guard let info = rules.start(path), !rules.skip(path, info.st_flags) else { return nil }
     let kind = info.st_mode & S_IFMT
     guard kind == S_IFDIR || kind == S_IFREG else { return nil }
-    let modified = Int64(info.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(info.st_mtimespec.tv_nsec)
+    let modified = info.st_mtimespec.nanoseconds
     var tree = Subtree()
     if kind == S_IFDIR {
         tree = await walk(path, modified: modified, rules: rules)
     } else {
-        let accessed = Int64(info.st_atimespec.tv_sec) * 1_000_000_000 + Int64(info.st_atimespec.tv_nsec)
         tree.allocated = Int64(info.st_blocks) * 512
         tree.size = info.st_nlink > 1 && !rules.links.isFirstSighting(info.st_ino) ? 0 : tree.allocated
-        tree.latestActivity = max(modified, accessed)
+        tree.latestActivity = max(modified, info.st_atimespec.nanoseconds)
         tree.latestModification = modified
     }
     return WalkedItem(
@@ -359,7 +384,7 @@ func measure(_ path: String, rules: WalkRules) async -> WalkedItem? {
 }
 
 /// The files directly inside `path` whose activity is before `cutoff`, read again only when they form a finding.
-func oldFiles(in path: String, cutoff: Int64, device: Int32) -> [(name: String, activity: Int64, fingerprint: Fingerprint)] {
+func oldFiles(in path: String, cutoff: Int64, device: Int32, skipping: Set<UInt64>) -> [(name: String, activity: Int64, fingerprint: Fingerprint)] {
     let descriptor = openFolder(path)
     guard descriptor >= 0 else { return [] }
     defer { close(descriptor) }
@@ -367,7 +392,7 @@ func oldFiles(in path: String, cutoff: Int64, device: Int32) -> [(name: String, 
     _ = readEntries(descriptor) { entry in
         let activity = max(entry.modified, entry.accessed)
         guard entry.kind == .file, entry.error == 0, !entry.isPlaceholder, !ProtectedLocations.isRestricted(entry.flags),
-              activity < cutoff else { return }
+              activity < cutoff, !skipping.contains(entry.inode) else { return }
         files.append((String(cString: entry.name), activity,
                       Fingerprint(device: device, inode: entry.inode, size: entry.allocated, modified: entry.modified)))
     }

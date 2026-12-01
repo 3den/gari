@@ -206,4 +206,53 @@ struct ScanModelTests {
         model.filter = .unusedApp
         #expect(model.canReveal == false)
     }
+
+    private func stub(_ category: FindingCategory, _ paths: [String], size: Int64 = 1) -> Finding {
+        var stub = finding(paths.joined(), size: size, items: paths)
+        stub.category = category
+        return stub
+    }
+
+    @Test func malwareFindingsAreCountedAndShownOnRequest() async {
+        let model = model([FixedDetector(findings: [
+            stub(.malware, ["/Library/LaunchAgents/a.plist"]), stub(.cache, ["/cache"], size: 1000), stub(.malware, ["/x.sh"]),
+        ])])
+        #expect(model.malwareCount == 0)
+
+        model.scan()
+        await model.task?.value
+        #expect(model.malwareCount == 2)
+
+        model.showMalware()
+
+        #expect(model.filter == .malware)
+        #expect(model.visibleRows.map(\.name) == ["a.plist", "x.sh"])
+    }
+
+    @Test(arguments: [
+        (FindingCategory.leftover, ["/l/Caches/com.example.Gone", "/l/Preferences/com.example.Gone.plist"], "com.example.Gone (2 items)"),
+        (.leftover, ["/l/Preferences/com.example.Gone.plist"], "com.example.Gone.plist"),
+        (.duplicate, ["/a/movie.mov", "/b/movie 2.mov"], "movie.mov (2 copies)"),
+        (.duplicate, ["/a/movie.mov"], "movie.mov"),
+        (.unusedFile, ["/a/x", "/a/y", "/a/z"], "3 files"),
+    ])
+    func rowIsNamedAfterWhatItHolds(category: FindingCategory, paths: [String], name: String) {
+        #expect(FindingRow(stub(category, paths)).name == name)
+    }
+
+    @Test(arguments: [
+        (FindingCategory.leftover, ["/l/Caches/com.example.Gone", "/l/Preferences/com.example.Gone.plist"]),
+        (.duplicate, ["/a/movie.mov", "/b/movie.mov"]),
+    ])
+    func revealShowsEachItemOfAFindingWhoseItemsLieApart(category: FindingCategory, paths: [String]) async {
+        var shown: [[URL]] = []
+        let finding = stub(category, paths)
+        let model = model([FixedDetector(findings: [finding])], showInFinder: { shown.append($0) })
+        model.scan()
+        await model.task?.value
+
+        model.reveal([finding.id])
+
+        #expect(shown == [paths.map { URL(filePath: $0) }])
+    }
 }

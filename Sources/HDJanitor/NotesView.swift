@@ -1,21 +1,22 @@
 import HDJanitorCore
 import SwiftUI
 
-/// The locations the scan could not read.
+/// Locations that need the owner's attention, behind one line that counts them.
 struct NotesView: View {
-    @Environment(ScanModel.self) private var model
+    let notes: [ScanNote]
+    let title: (Int) -> String
     @State private var isExpanded = false
 
     var body: some View {
-        if !model.notes.isEmpty {
+        if !notes.isEmpty {
             Divider()
             DisclosureGroup(isExpanded: $isExpanded) {
-                List(model.notes, id: \.self) { note in
+                List(notes, id: \.self) { note in
                     LabeledContent(displayPath(note.location), value: note.reason)
                 }
                 .frame(height: 140)
             } label: {
-                Text("\(model.notes.count.formatted()) \(model.notes.count == 1 ? "location" : "locations") could not be read. To widen coverage, give HD Janitor Full Disk Access in System Settings › Privacy & Security.")
+                Text(title(notes.count))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)

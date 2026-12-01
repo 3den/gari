@@ -16,6 +16,8 @@ public struct ScanOptions: Sendable, Hashable {
     public var unusedAfterDays = 200
     public var heavyItemMinimum: Int64 = 100_000_000
     public var cacheMinimum: Int64 = 10_000_000
+    /// The shortest file that counts as a duplicate, in bytes of content.
+    public var duplicateMinimum: Int64 = 1_000_000
 
     public init() {}
 }
@@ -30,11 +32,7 @@ extension ScanScope {
         case .entireDisk: all = ["/"]
         case .folders(let urls): all = urls.map { realPath($0.path(percentEncoded: false)) }
         }
-        var roots: [String] = []
-        for root in all where !roots.contains(root) && !all.contains(where: { $0 != root && isInside(root, $0) }) {
-            roots.append(root)
-        }
-        return roots
+        return outermost(all)
     }
 
     /// Whether a known junk location is part of this scope. `quick` covers every one.
@@ -46,6 +44,15 @@ extension ScanScope {
 /// True when `path` is `ancestor` or lies inside it.
 func isInside(_ path: String, _ ancestor: String) -> Bool {
     path == ancestor || ancestor == "/" || path.hasPrefix(ancestor + "/")
+}
+
+/// The paths without repeats, and without those that lie inside another.
+func outermost(_ paths: [String]) -> [String] {
+    var kept: [String] = []
+    for path in paths where !kept.contains(path) && !paths.contains(where: { $0 != path && isInside(path, $0) }) {
+        kept.append(path)
+    }
+    return kept
 }
 
 /// The path with every symbolic link resolved, or the path unchanged when it does not exist.

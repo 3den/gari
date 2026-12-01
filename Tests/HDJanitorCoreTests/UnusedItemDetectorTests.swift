@@ -421,4 +421,29 @@ struct UnusedItemDetectorTests {
         #expect(result.findings.count == 3)
         #expect(try listing() == before)
     }
+
+    @Test func leftoverIsNotAlsoAnUnusedItem() async throws {
+        try fixture.app("Apps/Installed.app", id: "com.example.Installed")
+        try fixture.file("system/com.example.Gone/data.bin")
+        try fixture.file("system/com.example.Gone.plist")
+        try fixture.file("system/other/data.bin")
+        try fixture.file("system/other.bin")
+        fixture.age("system", days: 300)
+        let leftovers = LeftoverDetector(dataFolders: ["system"], launchFolders: [], spotlightIDs: { [] })
+
+        let result = try await scan(detectors: [detector(), leftovers])
+
+        let items = Dictionary(grouping: result.findings, by: \.category)
+            .mapValues { $0.flatMap(\.items).map(\.url.lastPathComponent).sorted() }
+        #expect(items == [.leftover: ["com.example.Gone", "com.example.Gone.plist"], .unusedFolder: ["other"], .unusedFile: ["other.bin"]])
+        #expect(result.findings.filter { $0.category == .unusedFile }.map(\.size) == [Fixture.allocated(fixture.path("system/other.bin"))])
+    }
+
+    @Test(arguments: ["Library", "Library/LaunchAgents"])
+    func launchItemIsNotAnUnusedItem(root: String) async throws {
+        try fixture.plist("Library/LaunchAgents/com.example.agent.plist", ["Program": "/usr/bin/true"])
+        fixture.age(days: 300)
+
+        #expect(try await scan(.fixture(.folders([fixture.url(root)]))).findings.isEmpty)
+    }
 }
