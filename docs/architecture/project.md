@@ -169,7 +169,7 @@ Sizing and age live in [FileWalker.swift](../../Sources/HDJanitorCore/FileWalker
 | `TimeMachineToolbar`, `TimeMachineMenuItems` | Refresh (Option-Command-R, which also shows the section), Exclude Selected (Command-E), Remove Exclusion (Option-Command-E), and, in the menu, Reveal in Finder (Option-Command-F) |
 | `TimeMachineStatusBar` | How much is excluded, what the checked rows would add or return, and progress or the last result |
 | `PasswordSheet` | What will change, as a question, and a field for the owner's password. Return or the button named after the change runs it, and both are off while the field is empty. Escape or Cancel closes the sheet and changes nothing, except while the change runs. A wrong password is said in the sheet, which empties the field and stays open. Nothing offers to remember the password |
-| `NotesView` | What could not be changed, what is off the list and still excluded, and what could not be read |
+| `NotesView` | What could not be changed, what is off the list and still excluded, and what the sizes leave out because the app may not read it |
 | `ExclusionProblemView` | In place of the table: Full Disk Access is missing, the list cannot be read, or the app runs as root |
 
 A menu item keeps the enabled state it had when its menu was last opened, and a disabled one does not answer its shortcut. So the Time Machine shortcuts are also on buttons in the window ([TimeMachineShortcuts.swift](../../Sources/HDJanitor/TimeMachineShortcuts.swift)), which is why none of them uses Shift: AppKit ignores it on a button. A table cell gets its model as a value, because it can be built without the window's environment.
@@ -245,6 +245,8 @@ A file that fails any step stays where it is and is counted as kept. The run end
 - The password is written to `sudo`'s standard input and nowhere else. The process gets `LC_ALL=C` as its whole environment, so `sudo`'s refusal can be recognized (`CommandResult.isWrongPassword`).
 - Before any process starts, the command must be one of the two exclusion verbs with `-p` and plain paths (`isExclusionChange`), the password must be usable (`isUsablePassword`), and the app must not run as root.
 - Tests pass a stand-in for `sudo` (`SystemTmutil(sudo:)`), so none can run the real one.
+
+macOS accepts a change that the app starts this way, once the app has Full Disk Access (checked by hand on macOS 15.8.3 on 2026-11-30).
 
 macOS's own password dialog cannot be used here. AppleScript's `do shell script … with administrator privileges` and `AuthorizationExecuteWithPrivileges` run the command under the system's `authtrampoline` service. macOS then checks Full Disk Access for that service, which has none, and refuses `tmutil` whatever the app was granted (seen on macOS 15.8 on 2026-11-30).
 

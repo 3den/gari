@@ -1,6 +1,6 @@
 # Time Machine exclusions
 
-**Status:** Partial
+**Status:** Done
 
 ## Goal
 

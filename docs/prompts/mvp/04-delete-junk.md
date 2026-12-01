@@ -14,6 +14,8 @@ Let the owner select findings in the list and move them to the Trash, with a con
 ## Read first
 
 - [Safety rules](../../architecture/project.md#safety-rules), [Trash move](../../architecture/project.md#trash-move), [Finding contract](../../architecture/project.md#finding-contract), [Scan scope](../../architecture/project.md#scan-scope), and [Decisions](../../architecture/project.md#decisions) in the architecture reference.
+- [App window](../../architecture/project.md#app-window) in the architecture reference. The window has a sidebar with two sections, and this prompt works in Findings.
+- `TimeMachineLocationCell.swift` and `TimeMachineModel.swift` in `Sources/HDJanitor/`, for the checkbox pattern the app already has: a toggle in the name cell, the checked state in the model, and cells that get the model as a value.
 - In [reference/hd-janitor.py](../../../reference/hd-janitor.py): `move_item`, `apply_selection`, `file_activity`, `Activity`, `sig`, and `interact`. The script moves single verified cache files. The app moves any finding, including folders and apps, so port the order of checks rather than the cache-format checks.
 
 ## Decisions
@@ -24,6 +26,7 @@ Let the owner select findings in the list and move them to the Trash, with a con
 - A finding with `needsAdmin` set has no checkbox and is left out of every select-all. It keeps Reveal in Finder, so the owner can remove it by hand.
 - Nothing is selected after a scan. Offer a Select All Safe action, and a select-all that applies to the rows the current filter shows.
 - Show a running count and total size of the selection.
+- A shortcut for a select-all or for Move to Trash is also put on a button in the window, as in `TimeMachineShortcuts.swift`, because a menu item's shortcut stays off until its menu was opened. Such a shortcut uses no Shift, which a button in a window ignores. Taken already: Command-R, Command-period, Shift-Command-R, Command-1, Command-2, Command-E, Option-Command-E, Option-Command-R, and Option-Command-F.
 
 ### Confirmation
 

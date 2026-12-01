@@ -19,7 +19,7 @@ struct TimeMachineView: View {
                     "\(count.formatted()) \(count == 1 ? "folder is" : "folders are") off the list and still not backed up."
                 }
                 NotesView(notes: model.notes) { count in
-                    "\(count.formatted()) \(count == 1 ? "location" : "locations") could not be read, so some sizes are too low."
+                    "Sizes leave out \(count.formatted()) \(count == 1 ? "location" : "locations") that HD Janitor is not allowed to read."
                 }
                 Divider()
                 TimeMachineStatusBar()
