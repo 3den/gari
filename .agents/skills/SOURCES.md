@@ -2,24 +2,25 @@
 
 ## Project-owned skills
 
-[3den/skills](https://github.com/3den/skills) on `master` owns `architecture-sync/` and `prompt-workflow/`. HD Janitor imports each folder as a Git subtree at `.agents/skills/<skill>`, with its license and references intact.
+[3den/skills](https://github.com/3den/skills) on `master` owns `architect/` and `prompter/`. HD Janitor checks out that repository as a Git submodule at `.agents/shared-skills`. `.agents/skills/architect` and `.agents/skills/prompter` are symlinks into it. The repository is private, so cloning it needs Git credentials.
 
-Run these commands from the project root with a clean working tree, including no untracked files:
+A fresh clone needs the submodule too: clone with `git clone --recurse-submodules`, or run `git submodule update --init` afterwards.
+
+To pull upstream changes, update the submodule, then commit the new pointer in HD Janitor:
 
 ```sh
-scripts/sync-skill.sh pull architecture-sync
-scripts/sync-skill.sh push architecture-sync
-scripts/sync-skill.sh pull prompt-workflow
-scripts/sync-skill.sh push prompt-workflow
+git submodule update --remote .agents/shared-skills
+git add .agents/shared-skills
 ```
 
-Pull imports upstream edits and records a merge commit when needed. Push also records split ancestry locally, so later pulls recognize changes already published from HD Janitor. To publish local edits, commit them in HD Janitor first, then push the selected skill with the helper. The helper splits only that skill's folder, merges it into a temporary checkout of the shared repo, and pushes `master` normally. Git credentials are required for the private repository; when installed, the GitHub CLI is also offered as a credential helper.
+To publish an edit, commit and push it inside the submodule on `master`, then commit the new pointer in HD Janitor:
 
-Subtree imports and merges retain history so the workflow works from fresh clones. The original standalone repositories were imported as fresh file snapshots; their source commits are recorded in the shared repository's README.
-
-On failure, the helper prints the retained temporary directory. A pull conflict is left in HD Janitor: resolve and commit it, or use `git merge --abort`. A push conflict stays in the temporary shared checkout; reconcile the changes by pulling the selected skill into HD Janitor before retrying. A rejected push also retains the temporary checkout and commit for recovery. The helper never forces an update.
-
-Check the helper with `python3 scripts/test-sync-skill.py`; the tests use disposable local repositories and do not contact GitHub.
+```sh
+cd .agents/shared-skills
+git switch master
+# edit, commit, then:
+git push
+```
 
 ## Third-party skills
 

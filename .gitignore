@@ -1,3 +1,4 @@
 /.build/
 /build/
 /.agents/settings.local.json
+/docs/prompts/tmp/

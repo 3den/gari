@@ -6,8 +6,8 @@ HD Janitor is a macOS disk-cleanup app. Start every task at the [architecture ma
 
 | Skill | Use it for |
 | --- | --- |
-| [architecture-sync](.agents/skills/architecture-sync/SKILL.md) | Architecture guidance, and any change to documented contracts, commands, or decisions |
-| [prompt-workflow](.agents/skills/prompt-workflow/SKILL.md) | Writing, running, tracking, and syncing the project prompts in [docs/prompts/](docs/prompts/README.md) |
+| [architect](.agents/skills/architect/SKILL.md) | Architecture guidance, and any change to documented contracts, commands, or decisions |
+| [prompter](.agents/skills/prompter/SKILL.md) | Writing, running, tracking, and syncing the project prompts in [docs/prompts/](docs/prompts/README.md) |
 | [ponytail](.agents/skills/ponytail/SKILL.md) | Writing or changing code: the smallest change that fully solves the task. Run it at `full` |
 | [swift-concurrency-pro](.agents/skills/swift-concurrency-pro/SKILL.md) | Writing or reviewing async Swift: tasks, actors, cancellation, and streams |
 | [swift-testing-pro](.agents/skills/swift-testing-pro/SKILL.md) | Writing or reviewing tests |

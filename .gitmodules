@@ -1,0 +1,4 @@
+[submodule ".agents/shared-skills"]
+	path = .agents/shared-skills
+	url = https://github.com/3den/skills.git
+	branch = master
