@@ -63,7 +63,7 @@ public struct CacheLocation: Sendable, Hashable {
 /// Folders that apps fill with entries named after their bundle ID. Adding a folder is one row.
 public let appDataFolders = [
     "Library/Application Support", "Library/Containers", "Library/Saved Application State", "Library/Preferences",
-    "Library/HTTPStorages", "Library/Caches",
+    "Library/HTTPStorages", "Library/Caches", "Library/WebKit", "Library/Application Scripts", "Library/Cookies", "Library/Logs",
     "/Library/Application Support", "/Library/Caches", "/Library/Preferences", "/Library/PrivilegedHelperTools",
 ]
 

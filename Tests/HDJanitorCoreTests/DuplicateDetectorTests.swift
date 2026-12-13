@@ -238,7 +238,7 @@ struct DuplicateDetectorTests {
         try fixture.file("work/kept.bin")
         try fixture.file("old/archive/copy.bin")
         fixture.age("old/archive", days: 300)
-        let unused = UnusedItemDetector(junkFolders: [], cacheLocations: [], appLastUsed: { _ in nil })
+        let unused = UnusedItemDetector(junkFolders: [], cacheLocations: [])
 
         let result = try await fixture.scanner([DuplicateDetector(), unused]).run(options())
 

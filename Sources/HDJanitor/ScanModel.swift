@@ -2,7 +2,7 @@ import AppKit
 import HDJanitorCore
 import Observation
 
-/// The window's state: what to scan, the running scan, and its results.
+/// The Findings section's state: what to scan, the running scan, its results, what the owner checked, and the move to the Trash.
 @MainActor
 @Observable
 final class ScanModel {
@@ -17,10 +17,15 @@ final class ScanModel {
     }
 
     var filter: FindingCategory? { didSet { refresh() } }
+    var riskFilter: RiskTier? { didSet { refresh() } }
     var sortOrder = [KeyPathComparator(\FindingRow.size, order: .reverse)] { didSet { refresh() } }
     var selection: FindingRow.ID?
     var refusal: String?
     var isShowingRefusal = false
+    /// The move the Trash sheet asks about, runs, and reports. Dismissing the sheet clears it.
+    var pendingMove: PendingMove?
+    /// The owner's second yes, which the caution items of a move need.
+    var acknowledgesCaution = false
 
     private(set) var visibleRows: [FindingRow] = []
     private(set) var visibleSize: Int64 = 0
@@ -33,13 +38,24 @@ final class ScanModel {
     private(set) var runningDetectors: [String] = []
     private(set) var examined = 0
     private(set) var currentLocation = ""
+    /// The findings whose checkbox is on. The filters can hide some of them.
+    private(set) var checked: Set<FindingRow.ID> = []
+    private(set) var isMoving = false
+    /// How many items of the running move are done.
+    private(set) var movedSoFar = 0
+    /// What the last move did with each item. Nil until it ends.
+    private(set) var moveResults: [MoveResult]?
 
     @ObservationIgnored private var rows: [FindingRow] = []
     /// The running scan. Tests await it.
     @ObservationIgnored private(set) var task: Task<Void, Never>?
+    /// The running move. Tests await it.
+    @ObservationIgnored private(set) var moveTask: Task<Void, Never>?
     @ObservationIgnored private let scanner: DiskScanner
+    @ObservationIgnored private let mover: TrashMover
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let showInFinder: ([URL]) -> Void
+    @ObservationIgnored private let showTrash: () -> Void
 
     private enum Key {
         static let scope = "scope"
@@ -47,11 +63,14 @@ final class ScanModel {
         static let days = "unusedAfterDays"
     }
 
-    init(scanner: DiskScanner = DiskScanner(), defaults: UserDefaults = .standard,
-         showInFinder: @escaping ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) }) {
+    init(scanner: DiskScanner = DiskScanner(), mover: TrashMover = TrashMover(), defaults: UserDefaults = .standard,
+         showInFinder: @escaping ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) },
+         showTrash: @escaping () -> Void = { NSWorkspace.shared.open(URL.trashDirectory) }) {
         self.scanner = scanner
+        self.mover = mover
         self.defaults = defaults
         self.showInFinder = showInFinder
+        self.showTrash = showTrash
         scope = defaults.string(forKey: Key.scope).flatMap(ScopeChoice.init) ?? .quick
         folders = (defaults.stringArray(forKey: Key.folders) ?? []).map { URL(filePath: $0, directoryHint: .isDirectory) }
         let days = defaults.integer(forKey: Key.days)
@@ -59,7 +78,7 @@ final class ScanModel {
     }
 
     var canScan: Bool {
-        !isScanning && (scope != .folders || !folders.isEmpty)
+        !isScanning && pendingMove == nil && (scope != .folders || !folders.isEmpty)
     }
 
     /// The filter can hide the selected row.
@@ -76,6 +95,7 @@ final class ScanModel {
     }
 
     func showMalware() {
+        riskFilter = nil
         filter = .malware
     }
 
@@ -101,6 +121,7 @@ final class ScanModel {
         rows = []
         notes = []
         selection = nil
+        checked = []
         examined = 0
         examinedByDetector = [:]
         currentLocation = ""
@@ -139,6 +160,84 @@ final class ScanModel {
         if !urls.isEmpty { showInFinder(urls) }
     }
 
+    // MARK: Picking
+
+    subscript(isChecked id: FindingRow.ID) -> Bool {
+        get { checked.contains(id) }
+        set {
+            if !newValue {
+                checked.remove(id)
+            } else if visibleRows.contains(where: { $0.id == id && canCheck($0) }) {
+                checked.insert(id)
+            }
+        }
+    }
+
+    /// A finding that needs administrator rights is never moved. Rows move during a scan, so nothing can be checked then.
+    func canCheck(_ row: FindingRow) -> Bool {
+        !row.finding.needsAdmin && !isScanning && pendingMove == nil
+    }
+
+    var canSelectAll: Bool {
+        visibleRows.contains(where: canCheck)
+    }
+
+    /// Whether every row the filters show is checked. Setting it checks or unchecks those rows and no others.
+    var areAllShownChecked: Bool {
+        get { canSelectAll && visibleRows.filter(canCheck).allSatisfy { checked.contains($0.id) } }
+        set {
+            let shown = visibleRows.filter(canCheck).map(\.id)
+            if newValue { checked.formUnion(shown) } else { checked.subtract(shown) }
+        }
+    }
+
+    /// What Move to Trash takes: the rows that are checked and shown. A check that the filters hide waits.
+    var checkedRows: [FindingRow] {
+        visibleRows.filter { checked.contains($0.id) }
+    }
+
+    // MARK: Moving to the Trash
+
+    var canMoveToTrash: Bool {
+        !isScanning && pendingMove == nil && visibleRows.contains { checked.contains($0.id) }
+    }
+
+    /// Opens the confirmation. Nothing moves before `confirmMove`.
+    func askToMove() {
+        guard canMoveToTrash else { return }
+        acknowledgesCaution = false
+        moveResults = nil
+        pendingMove = PendingMove(checkedRows.map(\.finding))
+    }
+
+    /// Moves what the confirmation showed, and nothing checked since.
+    func confirmMove() {
+        guard let pendingMove, !isMoving, moveResults == nil, pendingMove.caution.isEmpty || acknowledgesCaution else { return }
+        isMoving = true
+        movedSoFar = 0
+        moveTask = Task {
+            let results = await mover.move(pendingMove.findings) { [weak self] _ in self?.movedSoFar += 1 }
+            // Whatever lay inside a moved item is gone with it, whether or not it was checked.
+            let gone = results.moved.map(\.url)
+            if !gone.isEmpty { rows = rows.compactMap { $0.finding.without(gone).map(FindingRow.init) } }
+            checked.subtract(pendingMove.findings.map(\.id))
+            checked.formIntersection(rows.map(\.id))
+            refresh()
+            if !visibleRows.contains(where: { $0.id == selection }) { selection = nil }
+            isMoving = false
+            moveResults = results
+        }
+    }
+
+    /// Before the move starts this closes the sheet. During it, the move stops after the current item.
+    func cancelMove() {
+        if isMoving { moveTask?.cancel() } else { pendingMove = nil }
+    }
+
+    func openTrash() {
+        showTrash()
+    }
+
     private func apply(_ event: ScanEvent) {
         switch event {
         case .started(let detector):
@@ -165,7 +264,9 @@ final class ScanModel {
     /// Rebuilds the table's rows from the findings, the filter, and the sort order.
     private func refresh() {
         counts = Dictionary(grouping: rows, by: \.finding.category).mapValues(\.count)
-        let shown = filter.map { category in rows.filter { $0.finding.category == category } } ?? rows
+        let shown = rows.filter { row in
+            (filter == nil || row.finding.category == filter) && (riskFilter == nil || row.finding.risk == riskFilter)
+        }
         // The id keeps rows that are equal in the sorted column in one order from scan to scan.
         visibleRows = shown.sorted(using: sortOrder + [KeyPathComparator(\.id)])
         visibleSize = shown.reduce(0) { $0 + $1.size }

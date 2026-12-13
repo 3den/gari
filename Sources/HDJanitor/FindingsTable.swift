@@ -13,7 +13,7 @@ struct FindingsTable: View {
             }
             .width(min: 70, ideal: 90, max: 120)
             TableColumn("Name", value: \.name) { row in
-                FindingNameCell(row: row)
+                FindingNameCell(model: model, row: row)
             }
             .width(min: 120, ideal: 220)
             TableColumn("Location", value: \.location) { row in

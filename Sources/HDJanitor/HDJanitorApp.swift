@@ -6,6 +6,16 @@ struct HDJanitorApp: App {
     @State private var timeMachine = TimeMachineModel()
     @AppStorage("section") private var section = WindowSection.findings
 
+    init() {
+        // A bare executable, as `swift run` and the debugger start it, has no Info.plist,
+        // so macOS keeps it in the background with its window behind the active app.
+        if Bundle.main.bundleIdentifier == nil {
+            NSApplication.shared.setActivationPolicy(.regular)
+            // Activation has no effect before the app finishes launching.
+            Task { @MainActor in NSApplication.shared.activate(ignoringOtherApps: true) }
+        }
+    }
+
     var body: some Scene {
         Window("HD Janitor", id: "main") {
             ContentView(section: $section)

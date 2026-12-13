@@ -9,9 +9,8 @@ struct UnusedItemDetectorTests {
         fixture = try Fixture()
     }
 
-    private func detector(junk: [JunkFolder] = [], caches: [CacheLocation] = [], protected: ProtectedLocations? = nil,
-                          appLastUsed: @escaping @Sendable (URL) -> Date? = { _ in nil }) -> UnusedItemDetector {
-        UnusedItemDetector(junkFolders: junk, cacheLocations: caches, protected: protected, appLastUsed: appLastUsed)
+    private func detector(junk: [JunkFolder] = [], caches: [CacheLocation] = [], protected: ProtectedLocations? = nil) -> UnusedItemDetector {
+        UnusedItemDetector(junkFolders: junk, cacheLocations: caches, protected: protected)
     }
 
     private func scan(_ options: ScanOptions = .fixture(.home), detectors: [any Detector]? = nil) async throws -> ScanResult {
@@ -73,7 +72,7 @@ struct UnusedItemDetectorTests {
         #expect(Set(finding.items.map(\.url.lastPathComponent)) == ["a.bin", "b.bin", "c.bin"])
         #expect(finding.size == old.map(Fixture.allocated).reduce(0, +))
         #expect(finding.location.path(percentEncoded: false) == fixture.path("mix") + "/")
-        #expect(finding.reason.contains("3 files"))
+        #expect(finding.reason == "Not opened or changed in over 200 days")
     }
 
     @Test func looseFilesBelowTheMinimumTogetherAreNotReported() async throws {
@@ -147,7 +146,7 @@ struct UnusedItemDetectorTests {
         try fixture.file("outside/old/x.bin")
         fixture.age("outside/old", days: 300)
         try fixture.file("outside/keep.txt")
-        let scanner = DiskScanner(detectors: [detector()], home: fixture.url("home"), applications: fixture.url("Apps"))
+        let scanner = DiskScanner(detectors: [detector()], home: fixture.url("home"), applications: fixture.url("Apps"), openFiles: { OpenFiles() })
 
         let result = try await scanner.run(.fixture(.folders([fixture.url("outside")])))
 
@@ -256,7 +255,8 @@ struct UnusedItemDetectorTests {
         fixture.age(days: 300)
 
         let result = try await scan(
-            .fixture(.folders([fixture.url(pick)])), detectors: [detector(appLastUsed: { _ in .distantPast })])
+            .fixture(.folders([fixture.url(pick)])),
+            detectors: [detector(), UnusedAppDetector(dataFolders: [], launchFolders: [], appLastUsed: { _ in .distantPast }, spotlightIDs: { [] })])
 
         #expect(result.findings.isEmpty)
         #expect(result.notes.map(\.location) == [fixture.url(pick)])
@@ -308,83 +308,6 @@ struct UnusedItemDetectorTests {
         try fixture.file("stuff/Photos.photoslibrary/new.bin")
 
         let result = try await scan()
-
-        #expect(result.findings.isEmpty)
-    }
-
-    @Test(arguments: [(300, true), (10, false), (nil, false)] as [(Int?, Bool)])
-    func appIsReportedBySpotlightLastUsedDate(lastUsedDaysAgo: Int?, reported: Bool) async throws {
-        try fixture.file("Apps/Old.app/Contents/MacOS/old", bytes: 40_000)
-        fixture.age("Apps", days: 300)
-        let lastUsed = lastUsedDaysAgo.map { Date.now.addingTimeInterval(-Double($0) * 86400) }
-
-        let result = try await scan(.fixture(.quick), detectors: [detector(appLastUsed: { _ in lastUsed })])
-
-        #expect(result.paths(under: fixture.root) == (reported ? ["Apps/Old.app"] : []))
-        if reported {
-            let finding = try #require(result.findings.first)
-            #expect(finding.category == .unusedApp)
-            #expect(finding.risk == .caution)
-            #expect(finding.lastUsed == lastUsed)
-        }
-    }
-
-    @Test func appInsideASubfolderOfApplicationsIsFoundInEveryScope() async throws {
-        try fixture.file("Apps/Suite/Tool.app/Contents/MacOS/tool", bytes: 40_000)
-        fixture.age("Apps", days: 300)
-        let lastUsed = Date.now.addingTimeInterval(-300 * 86400)
-
-        for scope in [ScanScope.quick, .home, .folders([fixture.url("Apps/Suite")])] {
-            let result = try await scan(.fixture(scope), detectors: [detector(appLastUsed: { _ in lastUsed })])
-
-            #expect(result.paths(under: fixture.root) == ["Apps/Suite/Tool.app"], "scope \(scope)")
-        }
-    }
-
-    @Test func recentlyInstalledAppIsLeftAlone() async throws {
-        try fixture.file("Apps/New.app/Contents/MacOS/new", bytes: 40_000)
-        let lastUsed = Date.now.addingTimeInterval(-300 * 86400)
-
-        let result = try await scan(.fixture(.quick), detectors: [detector(appLastUsed: { _ in lastUsed })])
-
-        #expect(result.findings.isEmpty)
-    }
-
-    @Test func appThatUpdatedItselfIsLeftAlone() async throws {
-        try fixture.file("Apps/Old.app/Contents/MacOS/old", bytes: 40_000)
-        fixture.age("Apps", days: 300)
-        // The update changes what is inside, not the bundle folder's own date.
-        try fixture.file("Apps/Old.app/Contents/Info.plist")
-
-        let result = try await scan(.fixture(.quick), detectors: [detector(appLastUsed: { _ in .distantPast })])
-
-        #expect(result.findings.isEmpty)
-    }
-
-    @Test func spotlightHasNoDateForAnItemItHasNotIndexed() throws {
-        try fixture.folder("Some.app")
-
-        #expect(spotlightLastUsed(fixture.url("Some.app")) == nil)
-    }
-
-    @Test func applicationsSubfolderWhoseEntriesCannotBeReadIsNoted() async throws {
-        try fixture.file("Apps/Suite/Tool.app/Contents/MacOS/tool")
-        fixture.age("Apps", days: 300)
-        chmod(fixture.path("Apps/Suite"), 0o444)
-
-        let result = try await scan(.fixture(.quick), detectors: [detector(appLastUsed: { _ in .distantPast })])
-
-        #expect(result.findings.isEmpty)
-        #expect(result.notes.isEmpty == false)
-    }
-
-    @Test func onlyAppsAreReportedInsideAnApplicationsFolder() async throws {
-        try fixture.file("Apps/Suite/lib/Engine.framework/engine", bytes: 40_000)
-        try fixture.file("Apps/Suite/readme.txt")
-        try fixture.file("Apps/installer.dmg")
-        fixture.age("Apps", days: 300)
-
-        let result = try await scan(.fixture(.quick))
 
         #expect(result.findings.isEmpty)
     }

@@ -5,6 +5,7 @@ import Testing
 // These read the real disk, so they run only on request:
 //   HDJANITOR_BENCH=<folder> scripts/test.sh --filter RealScanTests
 //   HDJANITOR_REAL_SCAN=quick|home|disk|<folder> scripts/test.sh --filter RealScanTests
+//   HDJANITOR_IN_USE=1 with the line above also prints what is left off the list as in use
 //   HDJANITOR_TIME_MACHINE=1 scripts/test.sh --filter RealScanTests
 private let environment = ProcessInfo.processInfo.environment
 
@@ -83,6 +84,16 @@ struct RealScanTests {
                          displayPath(finding.location, home: home), finding.reason))
         }
         for note in result.notes.prefix(8) { print("  note: \(displayPath(note.location, home: home)): \(note.reason)") }
+        if environment["HDJANITOR_IN_USE"] != nil {
+            // Without a list of open files, everything is listed.
+            let everything = try await DiskScanner(openFiles: { nil }).run(options).findings.largestFirst()
+            let listed = Set(findings.flatMap(\.items).map(\.path))
+            let hidden = everything.filter { !$0.items.allSatisfy { listed.contains($0.path) } }
+            print("IN USE: \(hidden.count) of \(everything.count) findings are left off, or lose items, \(hidden.reduce(0) { $0 + $1.size } / 1024) KB")
+            for finding in hidden.prefix(40) {
+                print(String(format: "  %10d KB  %@  %@", finding.size / 1024, finding.category.rawValue, displayPath(finding.location, home: home)))
+            }
+        }
 
         let paths = findings.flatMap(\.items).map(\.path)
         #expect(paths.contains { $0.hasPrefix("/System/") || $0.hasPrefix("/Volumes/") } == false)

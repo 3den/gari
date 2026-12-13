@@ -37,6 +37,7 @@ struct LeftoverDetectorTests {
         ("com.example.Gone.binarycookies", "com.example.Gone"),
         ("group.com.example.Gone.plist", "com.example.Gone"),
         ("systemgroup.com.apple.thing", "com.apple.thing"),
+        ("EQHXZ8M8AV.group.com.example.Gone", "com.example.Gone"), ("243LU875E5.groups.com.apple.podcasts", "groups.com.apple.podcasts"),
         ("com.example.gone_2.helper-tool", "com.example.gone_2.helper-tool"),
         ("zoom.us", nil), ("Logitech.localized", nil), ("default.store", nil), ("default.store-wal", nil), ("Adobe", nil),
         ("1com.example.gone", nil), ("com..gone", nil), ("com.example.gone app", nil), ("", nil),
@@ -73,7 +74,8 @@ struct LeftoverDetectorTests {
         #expect(await measure(item.path, rules: WalkRules())?.fingerprint == item.fingerprint)
     }
 
-    @Test(arguments: ["com.example.Installed", "com.example.installed", "com.example.Installed.helper", "com.apple.Thing", "group.com.apple.mail"])
+    @Test(arguments: ["com.example.Installed", "com.example.installed", "com.example.Installed.helper", "com.apple.Thing", "group.com.apple.mail",
+                      "EQHXZ8M8AV.group.com.example.Installed", "243LU875E5.groups.com.apple.podcasts"])
     func dataOfInstalledAndSystemSoftwareIsNotALeftover(name: String) async throws {
         try oldFile("Library/Application Support/\(name)/data.bin")
 
@@ -198,6 +200,30 @@ struct LeftoverDetectorTests {
 
         #expect(result.findings.count == 1)
         #expect(result.findings.first?.items.count == 2)
+    }
+
+    @Test func launchItemThatNamesTheDataGoesWithIt() async throws {
+        let fixture = try Fixture(in: Fixture.buildFolder)
+        try fixture.app("Apps/Installed.app", id: "com.example.Installed")
+        let tool = try fixture.file("Library/Application Support/com.example.Gone/bin/tool")
+        fixture.age("Library", days: 300)
+        try fixture.plist("Library/LaunchAgents/com.example.Gone.agent.plist", ["Program": tool])
+        try fixture.plist("Library/LaunchAgents/com.example.other.plist", ["Program": "/usr/bin/true"])
+
+        // The scan knows what launch items name, and would leave the data off the list as in use.
+        let finding = try #require(try await fixture.scanner([detector()]).run(.fixture(.quick)).findings.first)
+
+        #expect(finding.items.map { String($0.path.dropFirst(fixture.root.count + 1)) } == [
+            "Library/Application Support/com.example.Gone", "Library/LaunchAgents/com.example.Gone.agent.plist",
+        ])
+        #expect(finding.reason.hasSuffix(". A launch item that names it goes with it"))
+    }
+
+    @Test func dataOfNoSizeIsNotALeftover() async throws {
+        try fixture.folder("Library/Application Support/com.example.Gone")
+        fixture.age("Library", days: 300)
+
+        #expect(try await scan().findings.isEmpty)
     }
 
     @Test func launchItemThatMayBeMalwareIsNotALeftover() async throws {

@@ -82,13 +82,15 @@ public struct ScanContext: Sendable {
     let detector: String
     let device: Int32
     let links: HardLinks
+    /// Nil when what is in use could not be read.
+    let inUse: InUse?
     private let reported: ReportedItems
     private let send: @Sendable (ScanEvent) -> Void
     private let notes: OSAllocatedUnfairLock<Set<ScanNote>>
     private let examined: OSAllocatedUnfairLock<Int>
 
     init(options: ScanOptions, home: String, applications: String, started: Date, detector: String, device: Int32,
-         links: HardLinks, reported: ReportedItems, notes: OSAllocatedUnfairLock<Set<ScanNote>>, send: @escaping @Sendable (ScanEvent) -> Void) {
+         links: HardLinks, inUse: InUse?, reported: ReportedItems, notes: OSAllocatedUnfairLock<Set<ScanNote>>, send: @escaping @Sendable (ScanEvent) -> Void) {
         self.options = options
         self.home = home
         self.applications = applications
@@ -96,6 +98,7 @@ public struct ScanContext: Sendable {
         self.detector = detector
         self.device = device
         self.links = links
+        self.inUse = inUse
         self.reported = reported
         self.notes = notes
         self.send = send
@@ -107,8 +110,20 @@ public struct ScanContext: Sendable {
         started.addingTimeInterval(-Double(options.unusedAfterDays) * 86400)
     }
 
+    /// Something in use is not junk, so it is left off the list, and no other detector lists it either.
+    /// Possible malware is listed whether or not it is in use.
     public func report(_ finding: Finding) {
         reported.add(finding.items, by: detector)
+        var finding = finding
+        if let inUse, finding.category != .malware {
+            let used = finding.items.filter { inUse.reason(for: $0, of: finding) != nil }
+            // An uninstalled app's data is in use as a whole, and so is an unused app when the app itself or a launch
+            // item of its own is. Otherwise only the items in use are left off.
+            let isWhole = finding.category == .leftover || finding.app != nil
+                && used.contains { $0 == finding.app || isLaunchItem($0.url, home: URL(filePath: home)) }
+            guard used.isEmpty || !isWhole, let rest = finding.without(used.map(\.url)) else { return }
+            finding = rest
+        }
         send(.finding(finding))
     }
 
@@ -152,13 +167,17 @@ public struct DiskScanner: Sendable {
     let home: String
     let applications: String
     let startupDevice: Int32
+    let openFiles: @Sendable () async -> OpenFiles?
 
-    /// The defaults are the current user's home, `/Applications`, and the device of `/`. Tests pass fixtures.
+    /// The defaults are the current user's home, `/Applications`, the device of `/`, and what is open now.
+    /// Tests pass fixtures.
     public init(detectors: [any Detector] = [
-        CacheDetector(), UnusedItemDetector(), LeftoverDetector(), DuplicateDetector(), MalwareDetector(),
+        CacheDetector(), UnusedItemDetector(), UnusedAppDetector(), LeftoverDetector(), DuplicateDetector(), MalwareDetector(),
     ], home: URL = .homeDirectory,
-                applications: URL = URL(filePath: "/Applications"), startupDevice: Int32? = nil) {
+                applications: URL = URL(filePath: "/Applications"), startupDevice: Int32? = nil,
+                openFiles: @escaping @Sendable () async -> OpenFiles? = OpenFiles.snapshot) {
         self.detectors = detectors
+        self.openFiles = openFiles
         self.applications = realPath(applications.path(percentEncoded: false))
         self.home = realPath(home.path(percentEncoded: false))
         self.startupDevice = startupDevice ?? Self.device(of: "/") ?? 0
@@ -188,14 +207,20 @@ public struct DiskScanner: Sendable {
         let links = HardLinks()
         let reported = ReportedItems(detectors: detectors.map(\.id))
         let notes = OSAllocatedUnfairLock(initialState: Set<ScanNote>())
-        let task = Task { [detectors, home, applications, startupDevice] in
+        let task = Task { [detectors, home, applications, startupDevice, openFiles] in
+            // Read once, before anything is listed.
+            let inUse = await openFiles().map { InUse(open: $0, references: launchReferences(home: home)) }
+            if inUse == nil {
+                continuation.yield(.note(ScanNote(location: URL(filePath: "/usr/sbin/lsof"),
+                                                  reason: "Could not list the open files, so items in use are listed too")))
+            }
             await withDiscardingTaskGroup { group in
                 for detector in detectors {
                     group.addTask {
                         continuation.yield(.started(detector: detector.id))
                         await detector.scan(ScanContext(
                             options: options, home: home, applications: applications, started: started, detector: detector.id,
-                            device: startupDevice, links: links, reported: reported, notes: notes, send: { continuation.yield($0) }))
+                            device: startupDevice, links: links, inUse: inUse, reported: reported, notes: notes, send: { continuation.yield($0) }))
                         reported.finish(detector.id)
                         continuation.yield(.finished(detector: detector.id))
                     }

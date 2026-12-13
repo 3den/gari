@@ -79,6 +79,12 @@ public struct Finding: Sendable, Hashable, Identifiable {
 }
 
 extension Finding {
+    /// The app of an unused-app finding, which is its first item. The others are its data and the launch items that
+    /// name it, and they go to the Trash only after it.
+    public var app: FindingItem? {
+        category == .unusedApp ? items.first : nil
+    }
+
     /// The item itself, or the folder that holds the items of a grouped finding.
     public var location: URL {
         guard items.count != 1, let first = items.first else { return items.first?.url ?? URL(filePath: "/") }
@@ -90,9 +96,24 @@ extension Finding {
         return URL(filePath: NSString.path(withComponents: common), directoryHint: .isDirectory)
     }
 
-    /// What Reveal in Finder shows. The items of a leftover or a duplicate can lie far apart, so each one is shown.
+    /// The finding without the items that are, or lie inside, one of the locations. Nil when no item is left.
+    public func without(_ gone: [URL]) -> Finding? {
+        let gone = gone.map { $0.path(percentEncoded: false) }
+        var rest = self
+        rest.items.removeAll { item in gone.contains { isInside(item.path, $0) } }
+        if rest.items.count < items.count { rest.size = min(size, rest.items.reduce(0) { $0 + $1.fingerprint.size }) }
+        // What an app left behind when it went is a leftover, and goes without it.
+        if let app, rest.items.first != app {
+            rest.category = .leftover
+            rest.reason = "Data of an app that was moved to the Trash"
+        }
+        return rest.items.isEmpty ? nil : rest
+    }
+
+    /// What Reveal in Finder shows. The items of a leftover, a duplicate, or an app with its data can lie far apart,
+    /// so each one is shown.
     public var revealed: [URL] {
-        category == .leftover || category == .duplicate ? items.map(\.url) : [location]
+        category == .unusedFile ? [location] : items.map(\.url)
     }
 }
 

@@ -6,8 +6,11 @@ import os
 final class Fixture {
     let root: String
 
-    init() throws {
-        let url = FileManager.default.temporaryDirectory.appending(path: "hdjanitor-" + UUID().uuidString)
+    /// Outside the temporary folder, where a launch item that names a fixture is no indicator of malware.
+    static let buildFolder = URL(filePath: #filePath).appending(path: "../../../.build/fixtures").standardized
+
+    init(in folder: URL = FileManager.default.temporaryDirectory) throws {
+        let url = folder.appending(path: "hdjanitor-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         root = realPath(url.path(percentEncoded: false))
     }
@@ -74,7 +77,7 @@ final class Fixture {
 
     /// A scanner whose home is this fixture and whose Applications folder is `Apps` inside it.
     func scanner(_ detectors: [any Detector]) -> DiskScanner {
-        DiskScanner(detectors: detectors, home: url(""), applications: url("Apps"))
+        DiskScanner(detectors: detectors, home: url(""), applications: url("Apps"), openFiles: { OpenFiles() })
     }
 }
 

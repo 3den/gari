@@ -1,7 +1,5 @@
 # Prompts
 
-Executable task prompts for HD Janitor. Each prompt's header owns its status, and each feature's README lists its tasks in run order.
-
-| Prompt | Status | Summary |
+| Path | Description | Status |
 | --- | --- | --- |
-| [MVP](mvp/README.md) | Partial | Four tasks that build the first usable app: scan foundation, remaining junk detectors, Time Machine exclusions, and deleting to the Trash. The scan foundation, the junk detectors, and Time Machine exclusions are done. Deleting has not started |
+| [mvp/](mvp/README.md) | The first usable app: find junk, keep bloat out of Time Machine, move findings to the Trash | Partial |

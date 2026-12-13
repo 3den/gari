@@ -40,11 +40,96 @@ private struct SlowDetector: Detector {
     }
 }
 
+/// Reports what it is given.
+private struct FixedDetector: Detector {
+    let id = "fixed"
+    let title = "Fixed"
+    let findings: [Finding]
+
+    func scan(_ context: ScanContext) async {
+        for finding in findings { context.report(finding) }
+    }
+}
+
 struct DiskScannerTests {
     let fixture: Fixture
 
     init() throws {
         fixture = try Fixture()
+    }
+
+    private func stub(_ relative: String..., category: FindingCategory = .cache) -> Finding {
+        var stub = finding(fixture.path(relative[0]), size: 1, items: relative.map(fixture.path))
+        stub.category = category
+        return stub
+    }
+
+    private func scan(_ findings: [Finding], open: OpenFiles?, waiting: WaitingDetector? = nil) async throws -> ScanResult {
+        let detectors: [any Detector] = [FixedDetector(findings: findings)] + (waiting.map { [$0] } ?? [])
+        return try await DiskScanner(detectors: detectors, home: fixture.url(""), applications: fixture.url("Apps"), openFiles: { open })
+            .run(ScanOptions())
+    }
+
+    @Test func findingInUseIsNotListedUnlessItIsPossibleMalware() async throws {
+        let open = OpenFiles(paths: [fixture.path("busy/blob.bin"), fixture.path("Apps/Running.app/Contents/MacOS/Running")])
+        let findings = [
+            stub("busy"), stub("idle"), stub("Apps/Running.app", category: .unusedApp), stub("busy/blob.bin", category: .malware),
+        ]
+        let waiting = WaitingDetector(others: ["fixed"])
+
+        let result = try await scan(findings, open: open, waiting: waiting)
+
+        #expect(Set(result.findings.map(\.id)) == ["stub:" + fixture.path("busy/blob.bin"), "stub:" + fixture.path("idle"), "stub:/waited"])
+        // What is in use still belongs to the detector that found it, so no other one lists it.
+        #expect(result.findings.first { $0.id == "stub:/waited" }?.size == 4)
+        #expect(result.notes.isEmpty)
+    }
+
+    @Test func onlyTheFilesInUseLeaveAGroupButALeftoverLeavesWhole() async throws {
+        let open = OpenFiles(paths: [fixture.path("Downloads/b.bin"), fixture.path("Library/Caches/com.example.gone/db")])
+        let findings = [
+            stub("Downloads/a.bin", "Downloads/b.bin", "Downloads/c.bin", category: .unusedFile),
+            stub("Library/Preferences/com.example.gone.plist", "Library/Caches/com.example.gone", category: .leftover),
+        ]
+
+        let result = try await scan(findings, open: open)
+
+        #expect(result.findings.map { $0.items.map(\.url.lastPathComponent) } == [["a.bin", "c.bin"]])
+    }
+
+    @Test func unusedAppLeavesWholeWhenItOrItsLaunchItemIsInUseAndOtherwiseLosesOnlyTheDataInUse() async throws {
+        let open = OpenFiles(paths: [
+            fixture.path("Apps/Running.app/Contents/MacOS/Running"), fixture.path("Library/LaunchAgents/com.example.b.plist"),
+            fixture.path("Library/Caches/com.example.c/db"),
+        ])
+        let findings = [
+            stub("Apps/Running.app", "Library/Caches/com.example.a", category: .unusedApp),
+            stub("Apps/B.app", "Library/LaunchAgents/com.example.b.plist", category: .unusedApp),
+            stub("Apps/C.app", "Library/Caches/com.example.c", "Library/Preferences/com.example.c.plist", category: .unusedApp),
+        ]
+
+        let result = try await scan(findings, open: open)
+
+        #expect(result.findings.map { $0.items.map(\.url.lastPathComponent) } == [["C.app", "com.example.c.plist"]])
+        #expect(result.findings.map(\.category) == [.unusedApp], "what an app in use leaves is not listed as a leftover")
+    }
+
+    @Test func whatALaunchItemNamesIsNotListed() async throws {
+        try fixture.plist("Library/LaunchAgents/com.example.agent.plist",
+                          ["Program": fixture.path("tools/bin/helper"), "ProgramArguments": ["helper", fixture.path("data")]])
+
+        let result = try await scan([stub("tools"), stub("data"), stub("other")], open: OpenFiles())
+
+        #expect(result.paths(under: fixture.root) == ["other"])
+    }
+
+    @Test func unreadableListOfOpenFilesListsEverythingAndSaysSo() async throws {
+        try fixture.plist("Library/LaunchAgents/com.example.agent.plist", ["Program": fixture.path("tools/bin/helper")])
+
+        let result = try await scan([stub("tools"), stub("other")], open: nil)
+
+        #expect(result.paths(under: fixture.root) == ["other", "tools"])
+        #expect(result.notes.map(\.reason) == ["Could not list the open files, so items in use are listed too"])
     }
 
     @Test func scanStreamsEachDetectorsEventsAndSendsARepeatedNoteOnce() async throws {
@@ -80,9 +165,11 @@ struct DiskScannerTests {
         let device = try #require(DiskScanner.device(of: fixture.root))
         let detectors: [any Detector] = [
             CacheDetector(locations: [CacheLocation("cache", "Cache")]),
-            UnusedItemDetector(junkFolders: [JunkFolder("Downloads", "Download")], cacheLocations: [], appLastUsed: { _ in .distantPast }),
+            UnusedItemDetector(junkFolders: [JunkFolder("Downloads", "Download")], cacheLocations: []),
+            UnusedAppDetector(dataFolders: [], launchFolders: [], appLastUsed: { _ in .distantPast }, spotlightIDs: { [] }),
         ]
-        let scanner = DiskScanner(detectors: detectors, home: fixture.url(""), applications: fixture.url("Apps"), startupDevice: device &+ 1)
+        let scanner = DiskScanner(detectors: detectors, home: fixture.url(""), applications: fixture.url("Apps"), startupDevice: device &+ 1,
+                                  openFiles: { OpenFiles() })
 
         let result = try await scanner.run(.fixture(scope))
 
@@ -92,7 +179,7 @@ struct DiskScannerTests {
 
     @Test func folderOnAnotherDeviceIsRejected() throws {
         let device = try #require(DiskScanner.device(of: fixture.root))
-        let scanner = DiskScanner(detectors: [], home: fixture.url(""), startupDevice: device &+ 1)
+        let scanner = DiskScanner(detectors: [], home: fixture.url(""), startupDevice: device &+ 1, openFiles: { OpenFiles() })
         var options = ScanOptions()
         options.scope = .folders([fixture.url("")])
 
@@ -179,8 +266,8 @@ struct DiskScannerTests {
         #expect(ContinuousClock.now - start < .seconds(9), "the endless detector runs ten seconds unless it is cancelled")
     }
 
-    @Test func defaultDetectorsAreTheFiveOfTheApp() {
-        #expect(DiskScanner().detectors.map(\.id) == ["caches", "unused", "leftovers", "duplicates", "malware"])
+    @Test func defaultDetectorsAreTheSixOfTheApp() {
+        #expect(DiskScanner().detectors.map(\.id) == ["caches", "unused", "apps", "leftovers", "duplicates", "malware"])
     }
 
     /// Every detector at once, over a home where each could claim the files of another.
@@ -197,7 +284,8 @@ struct DiskScannerTests {
         options.duplicateMinimum = 1
         let caches = [CacheLocation("Library/Caches", "Application cache", eachEntry: true)]
         let detectors: [any Detector] = [
-            CacheDetector(locations: caches), UnusedItemDetector(junkFolders: [], cacheLocations: caches, appLastUsed: { _ in nil }),
+            CacheDetector(locations: caches), UnusedItemDetector(junkFolders: [], cacheLocations: caches),
+            UnusedAppDetector(appLastUsed: { _ in nil }, spotlightIDs: { [] }),
             LeftoverDetector(spotlightIDs: { [] }), DuplicateDetector(), MalwareDetector(cacheLocations: caches),
         ]
 

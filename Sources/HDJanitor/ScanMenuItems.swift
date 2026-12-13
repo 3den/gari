@@ -17,6 +17,12 @@ struct ScanMenuItems: View {
         Button("Reveal in Finder", action: reveal)
             .keyboardShortcut("r", modifiers: [.command, .shift])
             .disabled(section != .findings || !model.canReveal)
+        Divider()
+        Button(model.areAllShownChecked ? "Deselect All Shown" : "Select All Shown", action: selectAll)
+            .disabled(section != .findings || !model.canSelectAll)
+        Button("Move to Trash…", action: moveToTrash)
+            .keyboardShortcut(.moveToTrash)
+            .disabled(section != .findings || !model.canMoveToTrash)
     }
 
     private func scan() {
@@ -26,5 +32,15 @@ struct ScanMenuItems: View {
 
     private func reveal() {
         if section == .findings { model.revealSelection() }
+    }
+
+    // Nothing is checked or moved while the checkboxes are out of sight.
+
+    private func selectAll() {
+        if section == .findings { model.areAllShownChecked.toggle() }
+    }
+
+    private func moveToTrash() {
+        if section == .findings { model.askToMove() }
     }
 }

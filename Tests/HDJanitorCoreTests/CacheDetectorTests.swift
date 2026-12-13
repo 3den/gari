@@ -61,6 +61,15 @@ struct CacheDetectorTests {
         #expect(result.findings.map(\.risk) == [.review])
     }
 
+    /// A cache that leaves another row's bytes out never measures the same again, so it could not be moved to the Trash.
+    @Test func noStandardLocationLiesInsideAnotherCache() {
+        let rows = CacheLocation.standard().map { (path: $0.resolved(home: "/home"), eachEntry: $0.eachEntry) }
+        for row in rows where !row.eachEntry {
+            let holders = rows.filter { $0.path != row.path && isInside(row.path, $0.path) }
+            #expect(holders.allSatisfy { $0.eachEntry && $0.path == split(row.path).parent }, "\(row.path)")
+        }
+    }
+
     @Test func bytesOfALocationInsideAnotherCountOnce() async throws {
         let outer = try fixture.file("Library/Caches/Brew/api.json", bytes: 9000)
         let inner = try fixture.file("Library/Caches/Brew/downloads/bottle.tar", bytes: 60_000)

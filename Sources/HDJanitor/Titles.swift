@@ -32,6 +32,40 @@ extension RiskTier {
     }
 }
 
+extension MoveOutcome {
+    var isMoved: Bool {
+        if case .skipped = self { false } else { true }
+    }
+
+    var title: String {
+        switch self {
+        case .moved: "Moved"
+        case .movedWith(let container): "Moved with \(displayPath(container))"
+        case .skipped(let reason): reason.message
+        }
+    }
+}
+
+extension SkipReason {
+    var message: String {
+        switch self {
+        case .protected: "Protected: HD Janitor never moves this location"
+        case .symbolicLink: "Reached through a symbolic link"
+        case .changed: "Changed since the scan. Scan again"
+        case .unreadable: "Could not be read in full, so it was not checked"
+        case .inUse: "In use by another process"
+        case .launchItem: "A launch item starts or names it"
+        case .unverified: "The open files could not be listed, so it was not checked"
+        case .keptCopyChanged: "The copy to keep is gone or changed"
+        case .noPermission: "No permission to move it"
+        case .appStayed: "Its app was not moved, so it stays too"
+        case .failed(let message): sanitized(message)
+        case .cancelled: "Stopped before this item"
+        case .runningAsRoot: "HD Janitor does not move files as root"
+        }
+    }
+}
+
 extension ScanRefusal {
     var message: String {
         switch self {

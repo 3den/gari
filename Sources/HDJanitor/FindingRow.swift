@@ -18,8 +18,10 @@ struct FindingRow: Identifiable, Equatable {
 
     init(_ finding: Finding) {
         self.finding = finding
-        if finding.items.count == 1, let url = finding.items.first?.url {
-            name = sanitized(url.lastPathComponent)
+        if let url = finding.app?.url ?? (finding.items.count == 1 ? finding.items.first?.url : nil) {
+            // An app's row keeps the app's name, whatever goes with it.
+            let others = finding.items.count - 1
+            name = sanitized(url.lastPathComponent) + (others > 0 ? " (and \(others.formatted()) \(others == 1 ? "item" : "items"))" : "")
             location = displayPath(url.deletingLastPathComponent())
         } else {
             let count = finding.items.count.formatted()

@@ -1,7 +1,7 @@
 import HDJanitorCore
 import SwiftUI
 
-/// The category filter, with a count for each category, the possible-malware count, and the total of what the table shows.
+/// The category and risk filters, with a count for each category, the possible-malware count, and the total of what the table shows.
 struct FilterBar: View {
     @Environment(ScanModel.self) private var model
 
@@ -13,6 +13,15 @@ struct FilterBar: View {
                 Divider()
                 ForEach(FindingCategory.allCases) { category in
                     Text("\(category.title) (\((model.counts[category] ?? 0).formatted()))").tag(FindingCategory?.some(category))
+                }
+            }
+            .fixedSize()
+
+            Picker("Risk", selection: $model.riskFilter) {
+                Text("All").tag(RiskTier?.none)
+                Divider()
+                ForEach(RiskTier.allCases, id: \.self) { risk in
+                    Text(risk.title).tag(RiskTier?.some(risk))
                 }
             }
             .fixedSize()

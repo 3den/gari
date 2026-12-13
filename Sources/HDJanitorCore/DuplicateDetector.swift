@@ -51,7 +51,7 @@ public struct DuplicateDetector: Detector {
         for root in roots { _ = await measure(root, rules: rules) }
 
         // A file's bytes count toward at most one finding, and a kept copy must not go with another finding.
-        let listed = Set(await context.items(reportedBy: ["caches", "leftovers", "malware", "unused"]).map(\.path))
+        let listed = Set(await context.items(reportedBy: ["apps", "caches", "leftovers", "malware", "unused"]).map(\.path))
         func isListed(_ path: String) -> Bool {
             path != "/" && (listed.contains(path) || isListed(split(path).parent))
         }

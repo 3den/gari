@@ -13,22 +13,36 @@ struct LaunchItem {
         self.arguments = (plist["Program"] as? String).map { [$0] + arguments } ?? arguments
     }
 
-    /// The launch items in the folders. One that cannot be read is noted.
-    static func all(in folders: [String], context: ScanContext) -> [LaunchItem] {
+    /// The launch items in the folders. One that cannot be read is noted through `rules`.
+    static func all(in folders: [String], rules: WalkRules) -> [LaunchItem] {
         var items: [LaunchItem] = []
         for folder in folders {
-            context.walkRules().entries(of: folder) { entry in
+            rules.entries(of: folder) { entry in
                 let name = String(cString: entry.name)
                 guard entry.kind == .file, !entry.isPlaceholder, name.lowercased().hasSuffix(".plist") else { return }
                 let path = folder + "/" + name
                 if let plist = readPropertyList(path, limit: 1 << 20) {
                     items.append(LaunchItem(path: path, plist: plist))
                 } else {
-                    context.note(path, "Could not inspect the launch item")
+                    rules.note(path, "Could not inspect the launch item")
                 }
             }
         }
         return items
+    }
+
+    /// The absolute paths the item names as its program or an argument, each also with its links resolved, as
+    /// `normalized` gives them.
+    var namedPaths: Set<String> {
+        Set(arguments.filter { $0.hasPrefix("/") }.flatMap { argument in
+            let path = URL(filePath: argument).standardized.path(percentEncoded: false)
+            return [normalized(path), normalized(realPath(path))]
+        })
+    }
+
+    /// True when the item names the location, or something inside it. Such an item keeps the location in use.
+    func names(_ location: String) -> Bool {
+        namedPaths.contains { isInside($0, normalized(location)) }
     }
 
     /// The program's path, when nothing is there any more.
@@ -76,4 +90,10 @@ struct LaunchItem {
         if pipesDownloadIntoShell { hints.append("downloads content and pipes it into a shell") }
         return hints.isEmpty ? nil : "Possible indicator: this launch item " + hints.joined(separator: ", and ")
     }
+}
+
+/// True when the item lies directly in a launch-item folder.
+public func isLaunchItem(_ url: URL, home: URL = .homeDirectory) -> Bool {
+    launchItemFolders.resolved(home: realPath(home.path(percentEncoded: false)))
+        .contains(split(url.path(percentEncoded: false)).parent)
 }

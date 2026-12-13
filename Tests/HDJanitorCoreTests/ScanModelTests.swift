@@ -29,21 +29,29 @@ private struct FixedDetector: Detector {
 struct ScanModelTests {
     let fixture: Fixture
     let defaults: UserDefaults
+    let trash: FakeTrash
 
     init() throws {
         fixture = try Fixture()
+        trash = FakeTrash(folder: fixture.path("Trash"))
         // An absolute path keeps the settings inside the fixture, out of ~/Library/Preferences.
         defaults = try #require(UserDefaults(suiteName: fixture.path("settings")))
     }
 
     private func model() -> ScanModel {
         let caches = [CacheLocation("small", "Small cache"), CacheLocation("large", "Large cache")]
-        let scanner = DiskScanner(detectors: [CacheDetector(locations: caches)], home: fixture.url(""), applications: fixture.url("Apps"))
-        return ScanModel(scanner: scanner, defaults: defaults)
+        let scanner = DiskScanner(detectors: [CacheDetector(locations: caches)], home: fixture.url(""), applications: fixture.url("Apps"),
+                                  openFiles: { OpenFiles() })
+        return ScanModel(scanner: scanner, mover: mover, defaults: defaults)
+    }
+
+    /// No test may reach the real Trash.
+    private var mover: TrashMover {
+        TrashMover(trash: trash, home: fixture.url(""), app: nil, openFiles: { OpenFiles() })
     }
 
     private func model(_ detectors: [any Detector], showInFinder: @escaping ([URL]) -> Void = { _ in }) -> ScanModel {
-        ScanModel(scanner: fixture.scanner(detectors), defaults: defaults, showInFinder: showInFinder)
+        ScanModel(scanner: fixture.scanner(detectors), mover: mover, defaults: defaults, showInFinder: showInFinder)
     }
 
     @Test func scanFillsTheTableLargestFirstWithCountsAndTotal() async throws {
@@ -254,5 +262,210 @@ struct ScanModelTests {
         model.reveal([finding.id])
 
         #expect(shown == [paths.map { URL(filePath: $0) }])
+    }
+
+    // MARK: Picking and moving
+
+    private func stub(_ path: String, risk: RiskTier, needsAdmin: Bool = false, size: Int64 = 1) -> Finding {
+        var stub = finding(path, size: size)
+        stub.risk = risk
+        stub.needsAdmin = needsAdmin
+        return stub
+    }
+
+    private func scanned(_ findings: [Finding]) async -> ScanModel {
+        let model = model([FixedDetector(findings: findings)])
+        model.scan()
+        await model.task?.value
+        return model
+    }
+
+    @Test func findingThatNeedsAdministratorRightsCannotBeCheckedAndSelectAllLeavesItOut() async {
+        let model = await scanned([stub("/open", risk: .safe), stub("/locked", risk: .safe, needsAdmin: true)])
+        #expect(model.checked.isEmpty, "nothing is selected after a scan")
+
+        model[isChecked: "stub:/locked"] = true
+        #expect(model.checked.isEmpty)
+
+        model.areAllShownChecked = true
+        #expect(model.checked == ["stub:/open"])
+        #expect(model.areAllShownChecked)
+
+        model.areAllShownChecked = false
+        #expect(model.checked.isEmpty)
+    }
+
+    @Test func riskFilterNarrowsTheRowsAndSelectAllFollowsIt() async {
+        let model = await scanned([
+            stub("/safe", risk: .safe, size: 4), stub("/review", risk: .review, size: 2), stub("/caution", risk: .caution),
+        ])
+
+        model.riskFilter = .safe
+        #expect(model.visibleRows.map(\.name) == ["safe"])
+        model.areAllShownChecked = true
+        #expect(model.checked == ["stub:/safe"])
+
+        model.riskFilter = .review
+        #expect(model.areAllShownChecked == false)
+        model[isChecked: "stub:/review"] = true
+        #expect(model.checkedRows.map(\.name) == ["review"], "a check the filters hide is not counted")
+
+        model.areAllShownChecked = false
+        model.riskFilter = nil
+        #expect(model.checkedRows.map(\.name) == ["safe"], "and Select All leaves it alone")
+    }
+
+    @Test func moveTakesOnlyWhatIsCheckedAndShown() async throws {
+        let model = await scanned([stub("/safe", risk: .safe), stub("/review", risk: .review)])
+        model.areAllShownChecked = true
+        model.riskFilter = .review
+        #expect(model.canMoveToTrash)
+
+        model.askToMove()
+
+        #expect(model.pendingMove?.findings.map(\.id) == ["stub:/review"])
+        #expect(model.canScan == false, "nothing else starts while the sheet is open")
+        model.areAllShownChecked = false
+        #expect(model.checked.count == 2, "and nothing can be checked or unchecked")
+    }
+
+    @Test func nothingToMoveWhenTheCheckedRowsAreHidden() async {
+        let model = await scanned([stub("/safe", risk: .safe), stub("/review", risk: .review)])
+        model[isChecked: "stub:/safe"] = true
+        model.riskFilter = .review
+
+        #expect(model.canMoveToTrash == false)
+        model.askToMove()
+        #expect(model.pendingMove == nil)
+    }
+
+    @Test func cautionItemsNeedASecondYes() async throws {
+        let model = await scanned([stub("/caution", risk: .caution), stub("/safe", risk: .safe)])
+        model.areAllShownChecked = true
+        model.askToMove()
+        #expect(try #require(model.pendingMove).caution == ["/caution"])
+
+        model.confirmMove()
+        #expect(model.isMoving == false && model.moveTask == nil)
+
+        model.acknowledgesCaution = true
+        model.confirmMove()
+        #expect(model.isMoving)
+        await model.moveTask?.value
+        #expect(model.moveResults?.count == 2)
+
+        // The yes does not carry over to the next move.
+        model.pendingMove = nil
+        model.areAllShownChecked = true
+        model.askToMove()
+        #expect(model.acknowledgesCaution == false)
+    }
+
+    @Test func cancelledConfirmationMovesNothingAndKeepsTheChecks() async {
+        let model = await scanned([stub("/safe", risk: .safe)])
+        model.areAllShownChecked = true
+        model.askToMove()
+
+        model.cancelMove()
+
+        #expect(model.pendingMove == nil)
+        #expect(model.moveTask == nil && trash.moved.isEmpty)
+        #expect(model.checked == ["stub:/safe"])
+    }
+
+    @Test func movedFindingsLeaveTheListAndTheTotalsFollow() async throws {
+        let small = try fixture.file("small/blob.bin", bytes: 20_000_000)
+        let large = try fixture.file("large/blob.bin", bytes: 40_000_000)
+        let model = model()
+        model.scan()
+        await model.task?.value
+        model[isChecked: "cache:" + fixture.path("large")] = true
+        #expect(model.checkedRows.reduce(0) { $0 + $1.size } == Fixture.allocated(large))
+
+        model.askToMove()
+        model.confirmMove()
+        await model.moveTask?.value
+
+        #expect(trash.moved == [fixture.path("large")])
+        #expect(model.moveResults?.map(\.outcome) == [.moved])
+        #expect(model.movedSoFar == 1)
+        #expect(model.visibleRows.map(\.name) == ["small"])
+        #expect(model.totalCount == 1)
+        #expect(model.visibleSize == Fixture.allocated(small))
+        #expect(model.checked.isEmpty)
+        #expect(model.pendingMove != nil, "the sheet stays up with the results")
+    }
+
+    @Test func skippedFindingStaysInTheListAndASecondScanClearsTheChecks() async throws {
+        try fixture.file("small/blob.bin", bytes: 20_000_000)
+        let model = model()
+        model.scan()
+        await model.task?.value
+        try fixture.file("small/new.bin")
+        model.areAllShownChecked = true
+        model.askToMove()
+        model.confirmMove()
+        await model.moveTask?.value
+
+        #expect(model.moveResults?.map(\.outcome) == [.skipped(.changed)])
+        #expect(model.visibleRows.map(\.name) == ["small"])
+
+        model.pendingMove = nil
+        model.areAllShownChecked = true
+        model.scan()
+        await model.task?.value
+        #expect(model.checked.isEmpty)
+    }
+
+    @Test func appRowKeepsItsNameAndWhatStaysAfterTheAppMovedIsALeftover() async throws {
+        try fixture.app("Apps/Old.app", id: "com.example.Old")
+        let data = try fixture.file("Library/Preferences/com.example.Old.plist")
+        var items: [FindingItem] = []
+        for path in [fixture.path("Apps/Old.app"), data] {
+            items.append(FindingItem(url: URL(filePath: path), fingerprint: try #require(await measure(path, rules: WalkRules())).fingerprint))
+        }
+        let model = await scanned([Finding(id: "unused:app", category: .unusedApp, items: items, size: 1, risk: .caution,
+                                           reason: "", detector: "fixed", needsAdmin: false)])
+        #expect(model.visibleRows.map(\.name) == ["Old.app (and 1 item)"])
+        #expect(model.visibleRows.map(\.location) == [displayPath(fixture.url("Apps"))])
+
+        try Data(repeating: 1, count: 9000).write(to: URL(filePath: data))
+        model.areAllShownChecked = true
+        model.askToMove()
+        model.acknowledgesCaution = true
+        model.confirmMove()
+        await model.moveTask?.value
+
+        #expect(model.moveResults?.map(\.outcome) == [.moved, .skipped(.changed)])
+        #expect(model.visibleRows.map(\.name) == ["com.example.Old.plist"])
+        #expect(model.visibleRows.map(\.category) == ["Leftover"])
+    }
+
+    @Test func confirmationNamesWhatMovesByRisk() {
+        let home = URL(filePath: "/Users/me")
+        func stub(_ category: FindingCategory, _ risk: RiskTier, _ paths: [String], size: Int64) -> Finding {
+            var stub = self.stub(category, paths, size: size)
+            stub.risk = risk
+            return stub
+        }
+        let pending = PendingMove([
+            stub(.cache, .safe, ["/Users/me/Library/Caches/a"], size: 5), stub(.cache, .safe, ["/Users/me/.cache/b"], size: 7),
+            stub(.unusedFolder, .review, ["/Users/me/Downloads/old"], size: 3),
+            stub(.unusedFile, .review, ["/Users/me/Downloads/x", "/Users/me/Downloads/y"], size: 2),
+            stub(.duplicate, .review, ["/Users/me/a/copy.mov", "/Users/me/b/copy.mov"], size: 4),
+            stub(.leftover, .caution, ["/Library/Preferences/com.example.gone.plist", "/Users/me/Library/Caches/com.example.gone"], size: 1),
+            stub(.malware, .caution, ["/Users/me/Library/LaunchAgents/odd.plist"], size: 1),
+            stub(.unusedApp, .caution, ["/Applications/Old.app", "/Users/me/Library/Preferences/com.example.old.plist"], size: 6),
+        ], home: home)
+
+        #expect(pending.totals.map(\.risk) == [.safe, .review, .caution])
+        #expect(pending.totals.map(\.count) == [2, 3, 3])
+        #expect(pending.totals.map(\.size) == [12, 9, 8])
+        #expect(pending.review == ["~/Downloads/old", "~/Downloads: 2 files", "~/a/copy.mov", "~/b/copy.mov"])
+        #expect(pending.caution == ["/Library/Preferences/com.example.gone.plist", "~/Library/Caches/com.example.gone",
+                                    "~/Library/LaunchAgents/odd.plist", "/Applications/Old.app",
+                                    "~/Library/Preferences/com.example.old.plist"])
+        #expect(pending.hasLaunchItem)
+        #expect(PendingMove([stub(.cache, .safe, ["/Users/me/Library/Caches/a"], size: 5)], home: home).hasLaunchItem == false)
     }
 }

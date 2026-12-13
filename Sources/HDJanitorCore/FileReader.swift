@@ -44,6 +44,28 @@ func read(_ descriptor: Int32, at offset: Int64, into buffer: UnsafeMutableRawBu
     return filled
 }
 
+/// True when both are regular files with the same bytes. Each is read as `readFile` reads: no link followed, nothing
+/// downloaded, no access time changed.
+func sameContent(_ first: String, _ second: String) -> Bool {
+    readFile(first) { one, oneInfo in
+        readFile(second) { other, otherInfo in
+            guard oneInfo.st_size == otherInfo.st_size else { return false }
+            // Comparing many gigabytes must not push everything else out of the disk cache.
+            _ = fcntl(one, F_NOCACHE, 1)
+            _ = fcntl(other, F_NOCACHE, 1)
+            let buffers = (0..<2).map { _ in UnsafeMutableRawBufferPointer.allocate(byteCount: 1 << 20, alignment: 1 << 14) }
+            defer { buffers.forEach { $0.deallocate() } }
+            var offset: Int64 = 0
+            while true {
+                guard let count = read(one, at: offset, into: buffers[0]), read(other, at: offset, into: buffers[1]) == count,
+                      memcmp(buffers[0].baseAddress, buffers[1].baseAddress, count) == 0 else { return false }
+                if count == 0 { return true }
+                offset += Int64(count)
+            }
+        }
+    } ?? false
+}
+
 /// A property list of at most `limit` bytes whose top level is a dictionary.
 func readPropertyList(_ path: String, limit: Int) -> [String: Any]? {
     let data: Data? = readFile(path) { descriptor, info in
