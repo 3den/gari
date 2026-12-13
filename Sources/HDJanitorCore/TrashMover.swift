@@ -110,7 +110,8 @@ public struct TrashMover: Sendable {
                 let inUse = open?.files.map { files in
                     InUse(open: files, references: references.filter { !moved.contains($0.launchItem) })
                 }
-                // A task of its own, so that cancelling the batch does not cut this item's checks short.
+                // A task of its own, so that cancelling the batch does not cut this item's checks short: a cancelled
+                // `walk` returns an incomplete tree.
                 outcome = await Task { await move(item, of: finding, inUse: inUse) }.value
                 if outcome == .moved { moved.append(item.path) }
             }

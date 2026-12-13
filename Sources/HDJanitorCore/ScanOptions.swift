@@ -14,7 +14,9 @@ public enum ScanScope: Sendable, Hashable {
 public struct ScanOptions: Sendable, Hashable {
     public var scope = ScanScope.quick
     public var unusedAfterDays = 200
+    /// The smallest unused item or unused app reported, in allocated bytes.
     public var heavyItemMinimum: Int64 = 100_000_000
+    /// The smallest cache reported, in allocated bytes.
     public var cacheMinimum: Int64 = 10_000_000
     /// The shortest file that counts as a duplicate, in bytes of content.
     public var duplicateMinimum: Int64 = 1_000_000

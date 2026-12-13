@@ -3,6 +3,7 @@ import os
 @testable import HDJanitorCore
 
 /// A throwaway tree under the temporary directory, removed when the fixture is released.
+/// A test cannot make a cloud placeholder, so placeholder tests set the `SF_DATALESS` flag on an entry instead.
 final class Fixture {
     let root: String
 

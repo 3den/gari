@@ -91,7 +91,7 @@ extension [String] {
     }
 }
 
-/// A folder that usually holds heavy leftovers. Its contents are reported by the unused-item rules in every scope.
+/// A folder that usually holds heavy leftovers. Its contents are reported by the unused-item rules whenever the scope covers it.
 public struct JunkFolder: Sendable, Hashable {
     /// Relative to the home folder unless it starts with `/`.
     public var path: String

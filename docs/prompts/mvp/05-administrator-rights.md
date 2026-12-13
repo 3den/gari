@@ -8,9 +8,9 @@ Let the owner give a password so that HD Janitor can read, and move to the Trash
 
 ## Read first
 
-- [Safety rules](../../architecture/project.md#safety-rules), [Decisions](../../architecture/project.md#decisions), [Trash move](../../architecture/project.md#trash-move), [In use](../../architecture/project.md#in-use) and [Scan scope](../../architecture/project.md#scan-scope) in the architecture reference.
+- [Safety rules](../../architecture/project.md#safety-rules), [Design decisions](../../architecture/project.md#design-decisions), [Trash move](../../architecture/project.md#trash-move), [In use](../../architecture/project.md#in-use) and [Scan scope](../../architecture/project.md#scan-scope) in the architecture reference.
 - [Time Machine exclusions](../../architecture/project.md#time-machine-exclusions), for how a command runs as administrator today and what macOS checks when it does.
-- [Administrator rights](../../architecture/project.md#administrator-rights) in the Roadmap, and [Known gaps](../../architecture/project.md#known-gaps) for what `needsAdmin` misses and what the open-file snapshot cannot see.
+- The administrator rights item in the [Roadmap](../../architecture/project.md#roadmap), and [Known gaps](../../architecture/project.md#known-gaps) for what `needsAdmin` misses and what the open-file snapshot cannot see.
 - `PasswordSheet.swift`, `TimeMachineModel.swift`, `ScanModel.swift` and `NotesView.swift` in `Sources/HDJanitor/`, and `TmutilRunner.swift`, `TrashMover.swift`, `Trash.swift`, `OpenFiles.swift`, `FileWalker.swift` and `DiskScanner.swift` (`needsAdmin`, `validate`) in `Sources/HDJanitorCore/`.
 
 ## Behavior

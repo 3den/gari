@@ -173,6 +173,7 @@ struct WalkRules: Sendable {
     var finish: (@Sendable (_ tree: inout Subtree, _ directory: WalkedDirectory) -> Void)?
     /// Activity before this, in nanoseconds since 1970, makes a file old.
     var cutoff = Int64.min
+    /// A detector that walks files another detector sizes passes a set of its own, so it takes no bytes from that one.
     var links = HardLinks()
     var parallel = true
     /// The only disk a walk may start on. Nil allows any.

@@ -8,9 +8,9 @@ List launch agents and daemons that belong to an app that is no longer installed
 
 ## Read first
 
-- [Detectors](../../architecture/project.md#detectors), for what is listed today: a launch item whose program is gone, possible malware, and a launch item that goes with an unused app or a leftover's data.
-- [In use](../../architecture/project.md#in-use), [Safety rules](../../architecture/project.md#safety-rules) and [Decisions](../../architecture/project.md#decisions) in the architecture reference.
-- [Orphan daemons](../../architecture/project.md#orphan-daemons) in the Roadmap, and [Known gaps](../../architecture/project.md#known-gaps) for the daemon that is never listed and for leftovers of installed software.
+- [Detectors](../../architecture/project.md#detectors) and the **Launch items are inspected only** safety rule, for what is listed today: a launch item whose program is gone, possible malware, and a launch item that goes with an unused app or a leftover's data.
+- [In use](../../architecture/project.md#in-use), [Safety rules](../../architecture/project.md#safety-rules) and [Design decisions](../../architecture/project.md#design-decisions) in the architecture reference.
+- The orphan daemons item in the [Roadmap](../../architecture/project.md#roadmap), and [Known gaps](../../architecture/project.md#known-gaps) for the daemon that is never listed and for leftovers of installed software.
 - `LeftoverDetector.swift`, `MalwareDetector.swift`, `LaunchItem.swift`, `OpenFiles.swift` and `InstalledApps.swift` in `Sources/HDJanitorCore/`.
 
 ## Behavior
