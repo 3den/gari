@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 
 /// One directory entry. `name` is valid only inside the callback that receives it.
 struct DirectoryEntry {
-    enum Kind { case file, directory, symlink, other }
+    enum Kind: UInt8, Codable { case file, directory, symlink, other }
 
     var name: UnsafePointer<CChar>
     var kind = Kind.other
@@ -39,6 +39,11 @@ private let directoryMountStatus: UInt32 = 0x0000_0004
 private let fileLinkCount: UInt32 = 0x0000_0001
 private let fileAllocated: UInt32 = 0x0000_0004
 private let fileLength: UInt32 = 0x0000_0200
+
+/// The owner's account may not read it, but the helper may.
+func isDenied(_ error: Int32) -> Bool {
+    error == EACCES || error == EPERM
+}
 
 /// Opens a folder to read its entries. A link anywhere in the path is refused, so a linked parent cannot lead the scan
 /// to another disk. Returns a negative number, with `errno` set, when it fails.
@@ -148,6 +153,8 @@ struct WalkedDirectory: Sendable {
     var folders: [WalkedFolder]
     /// Bytes of the files directly inside whose activity is before the cutoff.
     var oldFileBytes: Int64
+    /// What the helper read, when the owner's account could not read the folder.
+    var listing: Listing?
 }
 
 /// Files that share an inode count once. One set serves a whole scan, so detectors never double count.
@@ -178,41 +185,71 @@ struct WalkRules: Sendable {
     var parallel = true
     /// The only disk a walk may start on. Nil allows any.
     var device: Int32?
+    /// In admin mode, reads what the owner's account cannot.
+    var helper: (any AdminHelper)?
 
-    /// The state of the item a walk starts from. Nil when the scan leaves it alone: it is missing, a link or behind one,
-    /// a cloud placeholder, or on another disk.
-    func start(_ path: String) -> stat? {
+    /// The state of the item a walk starts from, with what the helper read of it when the owner's account could not.
+    /// Nil when the scan leaves it alone: it is missing, a link or behind one, a cloud placeholder, or on another disk.
+    func start(_ path: String, deep: Bool = true) -> (info: stat, listing: Listing?)? {
         var info = stat()
-        guard fstatat(AT_FDCWD, path, &info, AT_SYMLINK_NOFOLLOW_ANY) == 0 else {
-            if errno != ENOENT && errno != ENOTDIR && errno != ELOOP { note(path, String(cString: strerror(errno))) }
-            return nil
+        var listing: Listing?
+        if fstatat(AT_FDCWD, path, &info, AT_SYMLINK_NOFOLLOW_ANY) != 0 {
+            var error = errno
+            if isDenied(error), let listed = helper?.walk(path, device: device, deep: deep) {
+                listing = listed
+                if let item = listed.item { info = item.info } else { error = listed.error }
+            }
+            guard listing?.item != nil else {
+                if error != ENOENT && error != ENOTDIR && error != ELOOP { note(path, reason(error, asAdministrator: listing != nil)) }
+                return nil
+            }
         }
         guard info.st_mode & S_IFMT != S_IFLNK, info.st_flags & UInt32(SF_DATALESS) == 0 else { return nil }
         if let device, info.st_dev != device {
             note(path, "On another disk")
             return nil
         }
-        return info
+        return (info, listing)
+    }
+
+    /// Reads a folder's entries: from `listing` when the helper already read it, from disk, or else through the helper.
+    /// Returns the `errno` that ended the read, ENOENT for a folder the helper did not enter, and what the helper read.
+    func read(_ path: String, listing: Listing?, deep: Bool, _ body: (DirectoryEntry) -> Void) -> (error: Int32, listing: Listing?) {
+        var listing = listing
+        if listing == nil {
+            let descriptor = openFolder(path)
+            if descriptor >= 0 {
+                defer { close(descriptor) }
+                return (readEntries(descriptor, body), nil)
+            }
+            let error = errno
+            guard isDenied(error), let listed = helper?.walk(path, device: device, deep: deep) else { return (error, nil) }
+            guard listed.item != nil else { return (listed.error, listed) }
+            listing = listed
+        }
+        guard let folder = listing?.folders[path] else { return (ENOENT, listing) }
+        for entry in folder.entries { entry.read(body) }
+        return (folder.error, listing)
     }
 
     /// Calls `body` for each entry of a folder, and notes what cannot be read.
     func entries(of path: String, _ body: (DirectoryEntry) -> Void) {
-        guard start(path) != nil else { return }
-        let descriptor = openFolder(path)
-        guard descriptor >= 0 else {
-            note(path, String(cString: strerror(errno)))
-            return
-        }
-        defer { close(descriptor) }
-        let failure = readEntries(descriptor) { entry in
+        guard let start = start(path, deep: false) else { return }
+        let (failure, listing) = read(path, listing: start.listing, deep: false) { entry in
             if entry.error == 0 {
                 body(entry)
             } else {
                 note(path + "/" + String(cString: entry.name), String(cString: strerror(entry.error)))
             }
         }
-        if failure != 0 { note(path, String(cString: strerror(failure))) }
+        if failure != 0 && failure != ENOENT { note(path, reason(failure, asAdministrator: listing != nil)) }
     }
+}
+
+/// Why a location could not be read. A password does not open what macOS privacy protection guards.
+func reason(_ error: Int32, asAdministrator: Bool) -> String {
+    let reason = String(cString: strerror(error))
+    return asAdministrator && error == EPERM ? reason + ", even as administrator. Only Full Disk Access opens it" : reason
 }
 
 /// Folders the Finder shows as one item, whether or not the app that owns the type is installed.
@@ -261,16 +298,11 @@ private func isRegisteredPackage(_ ext: String) -> Bool {
 /// Walks the folder at `path` and returns its totals. Subfolders are walked concurrently when `rules.parallel` is set.
 /// `modified` is the folder's own modification time, which counts as activity inside it.
 /// Each call blocks only for short metadata reads, so the concurrency pool's width bounds the workers.
+/// `listing` holds what the helper read of the folder, when the owner's account could not read it.
 @concurrent
-func walk(_ path: String, modified: Int64, insidePackage: Bool = false, rules: WalkRules) async -> Subtree {
+func walk(_ path: String, modified: Int64, insidePackage: Bool = false, rules: WalkRules, listing: Listing? = nil) async -> Subtree {
     var tree = Subtree(latestActivity: modified, latestModification: modified)
     guard !Task.isCancelled else {
-        tree.complete = false
-        return tree
-    }
-    let descriptor = openFolder(path)
-    guard descriptor >= 0 else {
-        if errno != ENOENT { rules.note(path, String(cString: strerror(errno))) }
         tree.complete = false
         return tree
     }
@@ -279,7 +311,7 @@ func walk(_ path: String, modified: Int64, insidePackage: Bool = false, rules: W
     var oldFileBytes: Int64 = 0
     var count = 0
     let prefix = path == "/" ? "/" : path + "/"
-    let failure = readEntries(descriptor) { entry in
+    let (failure, listing) = rules.read(path, listing: listing, deep: true) { entry in
         count += 1
         if entry.error != 0 {
             rules.note(prefix + String(cString: entry.name), String(cString: strerror(entry.error)))
@@ -316,9 +348,8 @@ func walk(_ path: String, modified: Int64, insidePackage: Bool = false, rules: W
             tree.latestModification = max(tree.latestModification, entry.modified)
         }
     }
-    close(descriptor)
     if failure != 0 {
-        rules.note(path, String(cString: strerror(failure)))
+        if failure != ENOENT { rules.note(path, reason(failure, asAdministrator: listing != nil)) }
         tree.complete = false
     }
     rules.examined(count, path)
@@ -328,7 +359,7 @@ func walk(_ path: String, modified: Int64, insidePackage: Bool = false, rules: W
             for (index, folder) in folders.enumerated() {
                 group.addTask {
                     (index, await walk(folder.path, modified: folder.modified,
-                                       insidePackage: insidePackage || folder.isPackage, rules: rules))
+                                       insidePackage: insidePackage || folder.isPackage, rules: rules, listing: listing))
                 }
             }
             for await (index, subtree) in group { folders[index].tree = subtree }
@@ -337,7 +368,7 @@ func walk(_ path: String, modified: Int64, insidePackage: Bool = false, rules: W
         for index in folders.indices {
             let folder = folders[index]
             folders[index].tree = await walk(
-                folder.path, modified: folder.modified, insidePackage: insidePackage || folder.isPackage, rules: rules)
+                folder.path, modified: folder.modified, insidePackage: insidePackage || folder.isPackage, rules: rules, listing: listing)
         }
     }
 
@@ -350,7 +381,7 @@ func walk(_ path: String, modified: Int64, insidePackage: Bool = false, rules: W
         tree.complete = tree.complete && subtree.complete
     }
     if !insidePackage, let finish = rules.finish {
-        finish(&tree, WalkedDirectory(path: path, folders: folders, oldFileBytes: oldFileBytes))
+        finish(&tree, WalkedDirectory(path: path, folders: folders, oldFileBytes: oldFileBytes, listing: listing))
     }
     return tree
 }
@@ -366,13 +397,13 @@ struct WalkedItem: Sendable {
 
 /// Nil when the item is not a file or folder, when `rules` skip it, or when a walk may not start there.
 func measure(_ path: String, rules: WalkRules) async -> WalkedItem? {
-    guard let info = rules.start(path), !rules.skip(path, info.st_flags) else { return nil }
+    guard let (info, listing) = rules.start(path), !rules.skip(path, info.st_flags) else { return nil }
     let kind = info.st_mode & S_IFMT
     guard kind == S_IFDIR || kind == S_IFREG else { return nil }
     let modified = info.st_mtimespec.nanoseconds
     var tree = Subtree()
     if kind == S_IFDIR {
-        tree = await walk(path, modified: modified, rules: rules)
+        tree = await walk(path, modified: modified, rules: rules, listing: listing)
     } else {
         tree.allocated = Int64(info.st_blocks) * 512
         tree.size = info.st_nlink > 1 && !rules.links.isFirstSighting(info.st_ino) ? 0 : tree.allocated
@@ -384,13 +415,10 @@ func measure(_ path: String, rules: WalkRules) async -> WalkedItem? {
         size: tree.size, latestActivity: tree.latestActivity, complete: tree.complete)
 }
 
-/// The files directly inside `path` whose activity is before `cutoff`, read again only when they form a finding.
-func oldFiles(in path: String, cutoff: Int64, device: Int32, skipping: Set<UInt64>) -> [(name: String, activity: Int64, fingerprint: Fingerprint)] {
-    let descriptor = openFolder(path)
-    guard descriptor >= 0 else { return [] }
-    defer { close(descriptor) }
+/// The files directly inside the folder whose activity is before `cutoff`, read again only when they form a finding.
+func oldFiles(in directory: WalkedDirectory, cutoff: Int64, device: Int32, skipping: Set<UInt64>, rules: WalkRules) -> [(name: String, activity: Int64, fingerprint: Fingerprint)] {
     var files: [(name: String, activity: Int64, fingerprint: Fingerprint)] = []
-    _ = readEntries(descriptor) { entry in
+    _ = rules.read(directory.path, listing: directory.listing, deep: false) { entry in
         let activity = max(entry.modified, entry.accessed)
         guard entry.kind == .file, entry.error == 0, !entry.isPlaceholder, !ProtectedLocations.isRestricted(entry.flags),
               activity < cutoff, !skipping.contains(entry.inode) else { return }

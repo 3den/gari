@@ -2,8 +2,8 @@ import Darwin
 import Foundation
 
 /// What other processes have open or are running at one moment.
-public struct OpenFiles: Sendable {
-    struct FileID: Hashable, Sendable {
+public struct OpenFiles: Sendable, Codable {
+    struct FileID: Hashable, Sendable, Codable {
         var device: Int32
         var inode: UInt64
     }
@@ -18,12 +18,18 @@ public struct OpenFiles: Sendable {
         self.files = files
     }
 
-    /// Asks `lsof` and the process table. Nil when the answer is not complete, which leaves nothing verified.
+    /// Asks `lsof` and the process table about every process but the app's. Nil when the answer is not complete, which
+    /// leaves nothing verified.
     public static func snapshot() async -> OpenFiles? {
+        await snapshot(excluding: getpid())
+    }
+
+    /// As root, `lsof` shows every process. The helper leaves out the app's.
+    static func snapshot(excluding app: Int32) async -> OpenFiles? {
         let lsof = await runProcess(URL(filePath: "/usr/sbin/lsof"), ["-nP", "-F0pcfDin"], limit: 45)
-        guard var open = OpenFiles(lsof: lsof) else { return nil }
-        // `lsof` shows only the owner's processes. The program of every other one is known too.
-        open.paths = Set(open.paths + programs().map(normalized)).sorted()
+        guard var open = OpenFiles(lsof: lsof, ownProcess: app) else { return nil }
+        // Run by the owner, `lsof` shows only the owner's processes. The program of every other one is known too.
+        open.paths = Set(open.paths + programs(excluding: app).map(normalized)).sorted()
         return open
     }
 
@@ -82,12 +88,12 @@ public struct OpenFiles: Sendable {
         return firstFrom(path) == path || firstFrom(inside)?.hasPrefix(inside) == true
     }
 
-    /// The program of every process but this one.
-    private static func programs() -> [String] {
+    /// The program of every process but the app's.
+    private static func programs(excluding app: Int32) -> [String] {
         var processes = [pid_t](repeating: 0, count: Int(proc_listallpids(nil, 0)) + 64)
         let count = proc_listallpids(&processes, Int32(processes.count * MemoryLayout<pid_t>.size))
         var buffer = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        return processes.prefix(Int(max(count, 0))).filter { $0 != getpid() }.compactMap { process in
+        return processes.prefix(Int(max(count, 0))).filter { $0 != app }.compactMap { process in
             let length = proc_pidpath(process, &buffer, UInt32(buffer.count))
             return length > 0 ? String(decoding: buffer.prefix(Int(length)), as: UTF8.self) : nil
         }
@@ -107,8 +113,8 @@ struct LaunchReference: Sendable, Hashable {
 }
 
 /// What the launch items of this Mac name, each also with its links resolved.
-func launchReferences(home: String) -> [LaunchReference] {
-    LaunchItem.all(in: launchItemFolders.resolved(home: home), rules: WalkRules()).flatMap { item in
+func launchReferences(home: String, helper: (any AdminHelper)? = nil) -> [LaunchReference] {
+    LaunchItem.all(in: launchItemFolders.resolved(home: home), rules: WalkRules(helper: helper)).flatMap { item in
         item.namedPaths.map { LaunchReference(launchItem: item.path, path: $0) }
     }
 }

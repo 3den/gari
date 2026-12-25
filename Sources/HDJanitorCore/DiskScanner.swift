@@ -84,13 +84,15 @@ public struct ScanContext: Sendable {
     let links: HardLinks
     /// Nil when what is in use could not be read.
     let inUse: InUse?
+    /// Reads what the owner's account cannot, in admin mode. Nil in standard mode.
+    let helper: (any AdminHelper)?
     private let reported: ReportedItems
     private let send: @Sendable (ScanEvent) -> Void
     private let notes: OSAllocatedUnfairLock<Set<ScanNote>>
     private let examined: OSAllocatedUnfairLock<Int>
 
     init(options: ScanOptions, home: String, applications: String, started: Date, detector: String, device: Int32,
-         links: HardLinks, inUse: InUse?, reported: ReportedItems, notes: OSAllocatedUnfairLock<Set<ScanNote>>, send: @escaping @Sendable (ScanEvent) -> Void) {
+         links: HardLinks, inUse: InUse?, helper: (any AdminHelper)?, reported: ReportedItems, notes: OSAllocatedUnfairLock<Set<ScanNote>>, send: @escaping @Sendable (ScanEvent) -> Void) {
         self.options = options
         self.home = home
         self.applications = applications
@@ -99,6 +101,7 @@ public struct ScanContext: Sendable {
         self.device = device
         self.links = links
         self.inUse = inUse
+        self.helper = helper
         self.reported = reported
         self.notes = notes
         self.send = send
@@ -111,10 +114,10 @@ public struct ScanContext: Sendable {
     }
 
     /// Something in use is not junk, so it is left off the list, and no other detector lists it either.
-    /// Possible malware is listed whether or not it is in use.
+    /// Possible malware is listed whether or not it is in use. Nothing inside a system-support folder is listed.
     public func report(_ finding: Finding) {
         reported.add(finding.items, by: detector)
-        var finding = finding
+        guard var finding = finding.without(ProtectedLocations.systemSupport.map { URL(filePath: $0) }) else { return }
         if let inUse, finding.category != .malware {
             let used = finding.items.filter { inUse.reason(for: $0, of: finding) != nil }
             // An uninstalled app's data is in use as a whole, and so is an unused app when the app itself or a launch
@@ -151,14 +154,20 @@ public struct ScanContext: Sendable {
         if let total { send(.progress(ScanProgress(detector: detector, examined: total, location: URL(filePath: path)))) }
     }
 
-    /// Walk rules wired to this scan: its notes, progress, shared hard-link set, and disk.
+    /// Walk rules wired to this scan: its notes, progress, shared hard-link set, disk, and helper.
     func walkRules() -> WalkRules {
-        WalkRules(note: note, examined: examined(_:at:), links: links, device: device)
+        WalkRules(note: note, examined: examined(_:at:), links: links, device: device, helper: helper)
     }
 
-    /// True when the owner cannot move the item without administrator rights.
+    /// True when the owner cannot move the item without administrator rights: the owner cannot write its folder, the
+    /// folder is sticky and the owner owns neither, or it is a folder the owner cannot write.
     public func needsAdmin(_ path: String) -> Bool {
-        !FileManager.default.isDeletableFile(atPath: path)
+        let folder = split(path).parent
+        var item = stat()
+        var parent = stat()
+        guard access(folder, W_OK) == 0, lstat(path, &item) == 0, lstat(folder, &parent) == 0 else { return true }
+        if parent.st_mode & S_ISVTX != 0 && parent.st_uid != getuid() && item.st_uid != getuid() { return true }
+        return item.st_mode & S_IFMT == S_IFDIR && access(path, W_OK) != 0
     }
 }
 
@@ -200,7 +209,8 @@ public struct DiskScanner: Sendable {
     }
 
     /// Runs every detector concurrently and streams what they find. Ending the stream's consumer cancels the scan.
-    public func scan(_ options: ScanOptions) throws(ScanRefusal) -> AsyncStream<ScanEvent> {
+    /// With a helper, in admin mode, it also reads what the owner's account cannot.
+    public func scan(_ options: ScanOptions, helper: (any AdminHelper)? = nil) throws(ScanRefusal) -> AsyncStream<ScanEvent> {
         try validate(options)
         let (stream, continuation) = AsyncStream.makeStream(of: ScanEvent.self)
         let started = Date.now
@@ -209,7 +219,9 @@ public struct DiskScanner: Sendable {
         let notes = OSAllocatedUnfairLock(initialState: Set<ScanNote>())
         let task = Task { [detectors, home, applications, startupDevice, openFiles] in
             // Read once, before anything is listed.
-            let inUse = await openFiles().map { InUse(open: $0, references: launchReferences(home: home)) }
+            // In admin mode the helper's snapshot also sees the processes of root and other accounts.
+            let open = if let helper { helper.openFiles() } else { await openFiles() }
+            let inUse = open.map { InUse(open: $0, references: launchReferences(home: home, helper: helper)) }
             if inUse == nil {
                 continuation.yield(.note(ScanNote(location: URL(filePath: "/usr/sbin/lsof"),
                                                   reason: "Could not list the open files, so items in use are listed too")))
@@ -220,7 +232,7 @@ public struct DiskScanner: Sendable {
                         continuation.yield(.started(detector: detector.id))
                         await detector.scan(ScanContext(
                             options: options, home: home, applications: applications, started: started, detector: detector.id,
-                            device: startupDevice, links: links, inUse: inUse, reported: reported, notes: notes, send: { continuation.yield($0) }))
+                            device: startupDevice, links: links, inUse: inUse, helper: helper, reported: reported, notes: notes, send: { continuation.yield($0) }))
                         reported.finish(detector.id)
                         continuation.yield(.finished(detector: detector.id))
                     }

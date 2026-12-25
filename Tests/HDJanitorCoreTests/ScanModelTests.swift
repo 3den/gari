@@ -441,6 +441,76 @@ struct ScanModelTests {
         #expect(model.visibleRows.map(\.category) == ["Leftover"])
     }
 
+    // MARK: Admin mode
+
+    /// A model whose admin mode starts the stand-in helper at once.
+    private func adminModel(_ findings: [Finding], helper: FakeHelper) async throws -> ScanModel {
+        let mover = TrashMover(trash: trash, home: fixture.url("home"), app: nil, openFiles: { OpenFiles() })
+        let model = ScanModel(scanner: fixture.scanner([FixedDetector(findings: findings)]), mover: mover, defaults: defaults,
+                              startHelper: { _, _ in .started(helper) })
+        model.scan()
+        await model.task?.value
+        return model
+    }
+
+    @Test func adminFindingIsCheckableOnlyInAdminMode() async throws {
+        let helper = FakeHelper(home: fixture.path("home"))
+        let model = try await adminModel([stub("/open", risk: .safe), stub("/locked", risk: .safe, needsAdmin: true)], helper: helper)
+
+        model[isChecked: "stub:/locked"] = true
+        model.areAllShownChecked = true
+        #expect(model.checked == ["stub:/open"], "standard mode: the lock stays and it cannot be checked")
+
+        model.enterAdmin(password: "secret")
+        await model.adminTask?.value
+        #expect(model.isAdmin)
+        model[isChecked: "stub:/locked"] = true
+        #expect(model.checked == ["stub:/open", "stub:/locked"])
+        model.areAllShownChecked = false
+        model.areAllShownChecked = true
+        #expect(model.checked == ["stub:/open", "stub:/locked"], "Select All takes it in admin mode")
+
+        model.leaveAdmin()
+        #expect(model.isAdmin == false)
+        #expect(helper.stopped)
+        #expect(model.checked == ["stub:/open"])
+    }
+
+    @Test func confirmedAdminFindingMovesInAdminMode() async throws {
+        try fixture.folder("home/.Trash")
+        try fixture.file("Library/Application Support/RootOwned/data.bin")
+        let path = fixture.path("Library/Application Support/RootOwned")
+        let measured = try #require(await measure(path, rules: WalkRules()))
+        let item = FindingItem(url: URL(filePath: path), fingerprint: measured.fingerprint)
+        let admin = Finding(id: "unused:" + path, category: .unusedFolder, items: [item], size: measured.size, risk: .caution,
+                            reason: "", detector: "fixed", needsAdmin: true)
+        chmod(fixture.path("Library/Application Support"), 0o555)
+        let helper = FakeHelper(home: fixture.path("home"), locked: [fixture.path("Library/Application Support")])
+        let model = try await adminModel([admin], helper: helper)
+        model.enterAdmin(password: "secret")
+        await model.adminTask?.value
+        model[isChecked: admin.id] = true
+
+        // A cancelled confirmation moves nothing.
+        model.askToMove()
+        model.cancelMove()
+        #expect(FileManager.default.fileExists(atPath: path))
+        #expect(helper.requests.contains { if case .move = $0 { true } else { false } } == false)
+
+        model.askToMove()
+        let pending = try #require(model.pendingMove)
+        #expect(pending.needsAdmin == [displayPath(URL(filePath: path))], "the confirmation names it under Needs administrator rights")
+        model.acknowledgesCaution = true
+        model.confirmMove()
+        await model.moveTask?.value
+
+        #expect(model.moveResults?.map(\.outcome) == [.moved])
+        #expect(FileManager.default.fileExists(atPath: path) == false)
+        #expect(FileManager.default.fileExists(atPath: fixture.path("home/.Trash/RootOwned/data.bin")), "into the owner's own Trash")
+        #expect(trash.moved.isEmpty, "through the helper, not as the owner")
+        #expect(model.visibleRows.isEmpty)
+    }
+
     @Test func confirmationNamesWhatMovesByRisk() {
         let home = URL(filePath: "/Users/me")
         func stub(_ category: FindingCategory, _ risk: RiskTier, _ paths: [String], size: Int64) -> Finding {

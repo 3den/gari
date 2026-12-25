@@ -35,6 +35,13 @@ struct TrashConfirmation: View {
                     .toggleStyle(.checkbox)
                 PathList(lines: pending.caution)
             }
+            if !pending.needsAdmin.isEmpty {
+                Label("Needs administrator rights", systemImage: "exclamationmark.triangle")
+                    .font(.subheadline.bold())
+                Text("These move as administrator into your Trash, with no Put Back. Removing them can stop software working for every account on this Mac. To restore one, drag it out of the Trash, which asks for your password.")
+                    .foregroundStyle(.secondary)
+                PathList(lines: pending.needsAdmin)
+            }
             if pending.hasLaunchItem {
                 Label("Moving a launch item's file does not stop a job that is already loaded. It keeps running until the next logout or restart.",
                       systemImage: "info.circle")

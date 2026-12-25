@@ -93,9 +93,9 @@ struct ScanResult {
 }
 
 extension DiskScanner {
-    func run(_ options: ScanOptions) async throws -> ScanResult {
+    func run(_ options: ScanOptions, helper: (any AdminHelper)? = nil) async throws -> ScanResult {
         var result = ScanResult()
-        for await event in try scan(options) {
+        for await event in try scan(options, helper: helper) {
             switch event {
             case .finding(let finding): result.findings.append(finding)
             case .note(let note): result.notes.append(note)

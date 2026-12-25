@@ -94,7 +94,7 @@ public struct TimeMachine: Sendable {
         // macOS leaves the per-user cache folder out by itself.
         let ownCache = CacheLocation.darwinUserCacheFolder()
         let known = folders.resolved(home: home) + locations.map { $0.resolved(home: home) }.filter { $0 != ownCache }
-        let existing = known.filter { path in rules.start(path).map { $0.st_mode & S_IFMT == S_IFDIR } ?? false }
+        let existing = known.filter { path in rules.start(path).map { $0.info.st_mode & S_IFMT == S_IFDIR } ?? false }
         let candidates = outermost(existing).filter { path in !excluded.contains { isInside(path, $0) } }
         return await statuses(of: candidates).filter { $0.value != .excluded }
     }

@@ -16,6 +16,10 @@ struct TrashResults: View {
             if movedCount > 0 {
                 Text("The space is released when you empty the Trash. Until then, Put Back in Finder returns an item to its place.")
                     .foregroundStyle(.secondary)
+                if model.pendingMove?.needsAdmin.isEmpty == false {
+                    Text("What needed administrator rights is in your Trash too, with no Put Back. Drag it out of the Trash to restore it.")
+                        .foregroundStyle(.secondary)
+                }
             }
             if stayed > 0 {
                 Text("\(stayed.formatted()) \(stayed == 1 ? "item" : "items") stayed where \(stayed == 1 ? "it was" : "they were").")

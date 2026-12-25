@@ -21,7 +21,7 @@ struct LaunchItem {
                 let name = String(cString: entry.name)
                 guard entry.kind == .file, !entry.isPlaceholder, name.lowercased().hasSuffix(".plist") else { return }
                 let path = folder + "/" + name
-                if let plist = readPropertyList(path, limit: 1 << 20) {
+                if let plist = readPropertyList(path, limit: 1 << 20, helper: rules.helper) {
                     items.append(LaunchItem(path: path, plist: plist))
                 } else {
                     rules.note(path, "Could not inspect the launch item")

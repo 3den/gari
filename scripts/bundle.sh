@@ -8,11 +8,14 @@ identifier="work.cleah.HDJanitor"
 app="build/$name.app"
 
 swift build -c release --product HDJanitor
-binary="$(swift build -c release --show-bin-path)/HDJanitor"
+swift build -c release --product HDJanitorHelper
+bin="$(swift build -c release --show-bin-path)"
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
-cp "$binary" "$app/Contents/MacOS/HDJanitor"
+cp "$bin/HDJanitor" "$app/Contents/MacOS/HDJanitor"
+# Admin mode starts the helper beside the app's executable through sudo.
+cp "$bin/HDJanitorHelper" "$app/Contents/MacOS/HDJanitorHelper"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -36,5 +39,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 
 # An ad hoc signature needs no certificate. It seals Info.plist, so macOS knows the app by its identifier.
+# The helper is signed first, so that the app's signature seals it too.
+codesign --force --sign - --identifier "$identifier.helper" "$app/Contents/MacOS/HDJanitorHelper"
 codesign --force --sign - --identifier "$identifier" "$app"
 echo "Built $app"

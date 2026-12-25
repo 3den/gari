@@ -1,6 +1,6 @@
 # HD Janitor: Architecture
 
-HD Janitor is a native macOS app that helps the owner of a Mac reclaim disk space. It scans a scope the owner chooses and lists caches, unused items, leftovers of uninstalled software, duplicates, and possible malware, largest first. It moves the findings the owner checks to the Trash, each one verified first, and it shows, adds, and removes Time Machine exclusions. Two command-line reference scripts hold the behavior the app ports.
+HD Janitor is a native macOS app that helps the owner of a Mac reclaim disk space. It scans a scope the owner chooses and lists caches, unused items, leftovers of uninstalled software, duplicates, and possible malware, largest first. It moves the findings the owner checks to the Trash, each one verified first, and it shows, adds, and removes Time Machine exclusions. In admin mode, entered with one password, it also reads and moves what the owner's account cannot. Two command-line reference scripts hold the behavior the app ports.
 
 ## Glossary
 
@@ -79,12 +79,20 @@ The state of an item that another process has open or runs, or that a **launch i
 Code: `InUse`
 
 **Protected location**:
-A location that the scan never enters, or never reports as a whole.
+A location that the scan never enters, never reports as a whole, or never lists anything inside.
 Code: `ProtectedLocations`
 
 **Needs admin**:
 The mark of a **finding** with at least one **item** that the **owner** cannot move without administrator rights.
 Code: `Finding.needsAdmin`
+
+**Admin mode**:
+The state of the app between one correct password and the **owner** leaving it, in which the **helper** reads and moves what the **owner**'s account cannot.
+Code: `ScanModel.isAdmin`
+
+**Helper**:
+The executable inside the app bundle that `sudo` starts as root for **admin mode**, which answers one request per line.
+Code: `AdminHelper`, `HelperProcess`, `Helper`
 
 **Trash move**:
 The move of confirmed **items** to the Trash, each verified immediately before it moves.
@@ -113,6 +121,7 @@ The two command-line scripts in `reference/` whose rules the app ports: a Python
 | How the app finds, ages, sizes, or classifies junk | [Detectors](#detectors) | [swift-concurrency-pro](../../.agents/skills/swift-concurrency-pro/SKILL.md), [swift-testing-pro](../../.agents/skills/swift-testing-pro/SKILL.md) |
 | What counts as in use, for the list and for a move | [In use](#in-use) | [swift-testing-pro](../../.agents/skills/swift-testing-pro/SKILL.md) |
 | Anything that moves or removes files | [Safety rules](#safety-rules), then [Trash move](#trash-move) | The [precedence](../../AGENTS.md#precedence) rules, which no skill overrides |
+| Admin mode, the helper, or anything that runs as administrator | [Admin mode](#admin-mode), then [Safety rules](#safety-rules) | [swift-concurrency-pro](../../.agents/skills/swift-concurrency-pro/SKILL.md), the [precedence](../../AGENTS.md#precedence) rules |
 | Time Machine exclusions | [Time Machine exclusions](#time-machine-exclusions), then [Safety rules](#safety-rules) | [swift-concurrency-pro](../../.agents/skills/swift-concurrency-pro/SKILL.md) |
 | The app's interface | [App window](#app-window) | [macos-design-guidelines](../../.agents/skills/macos-design-guidelines/SKILL.md), then [swiftui-pro](../../.agents/skills/swiftui-pro/SKILL.md) |
 | The reference scripts | [Commands](#commands), then [Safety rules](#safety-rules) | |
@@ -128,7 +137,7 @@ The two command-line scripts in `reference/` whose rules the app ports: a Python
 | --- | --- |
 | `swift build` | Build the core library and the app |
 | `scripts/test.sh` | Run the tests, passing extra arguments to `swift test`, such as `--filter CacheDetectorTests` |
-| `scripts/bundle.sh` | Build the release app into `build/HD Janitor.app` with the identifier `work.cleah.HDJanitor`, sealed with an ad hoc signature |
+| `scripts/bundle.sh` | Build the release app and its helper into `build/HD Janitor.app` with the identifier `work.cleah.HDJanitor`, sealed with an ad hoc signature |
 | `HDJANITOR_REAL_SCAN=quick scripts/test.sh --filter RealScanTests` | Scan the real disk with `quick`, `home`, `disk`, or a folder's path, print the largest findings, and check that nothing is listed twice, with `HDJANITOR_DAYS=N` for the cutoff |
 | `HDJANITOR_IN_USE=1 HDJANITOR_REAL_SCAN=quick scripts/test.sh --filter RealScanTests` | Also print the findings that the scan leaves off the list as in use |
 | `HDJANITOR_TIME_MACHINE=1 scripts/test.sh --filter RealScanTests` | Check that the app and the reference script read the same Time Machine statuses, and print the suggestions, changing nothing |
@@ -150,15 +159,16 @@ Check anything that depends on Full Disk Access with the app from `scripts/bundl
 
 | Component | Owns | Artifacts |
 | --- | --- | --- |
-| Package | The three targets and the toolchain | [Package.swift](../../Package.swift) |
+| Package | The four targets and the toolchain | [Package.swift](../../Package.swift) |
 | Finding contract | The types that detectors, the window, and the planned features share | [Finding.swift](../../Sources/HDJanitorCore/Finding.swift), [ScanOptions.swift](../../Sources/HDJanitorCore/ScanOptions.swift), [DisplayPath.swift](../../Sources/HDJanitorCore/DisplayPath.swift) |
 | Scan engine | Validating and running a scan, its events, and the folder walk | [DiskScanner.swift](../../Sources/HDJanitorCore/DiskScanner.swift), [FileWalker.swift](../../Sources/HDJanitorCore/FileWalker.swift), [FileReader.swift](../../Sources/HDJanitorCore/FileReader.swift), [ProtectedLocations.swift](../../Sources/HDJanitorCore/ProtectedLocations.swift) |
 | Detectors | Finding each category of junk from fixed location tables | [CacheDetector.swift](../../Sources/HDJanitorCore/CacheDetector.swift), [UnusedItemDetector.swift](../../Sources/HDJanitorCore/UnusedItemDetector.swift), [UnusedAppDetector.swift](../../Sources/HDJanitorCore/UnusedAppDetector.swift), [LeftoverDetector.swift](../../Sources/HDJanitorCore/LeftoverDetector.swift), [DuplicateDetector.swift](../../Sources/HDJanitorCore/DuplicateDetector.swift), [MalwareDetector.swift](../../Sources/HDJanitorCore/MalwareDetector.swift), [JunkLocations.swift](../../Sources/HDJanitorCore/JunkLocations.swift), [InstalledApps.swift](../../Sources/HDJanitorCore/InstalledApps.swift), [LaunchItem.swift](../../Sources/HDJanitorCore/LaunchItem.swift) |
 | In use | What other processes have open or run, and what launch items name | [OpenFiles.swift](../../Sources/HDJanitorCore/OpenFiles.swift) |
 | Trash move | Verifying and moving confirmed items, one result per item | [TrashMover.swift](../../Sources/HDJanitorCore/TrashMover.swift), [Trash.swift](../../Sources/HDJanitorCore/Trash.swift) |
+| Admin helper | Starting the helper through `sudo`, its requests, and what it does as root | [HelperProcess.swift](../../Sources/HDJanitorCore/HelperProcess.swift), [Helper.swift](../../Sources/HDJanitorCore/Helper.swift), [Sources/HDJanitorHelper/](../../Sources/HDJanitorHelper/) |
 | Time Machine | The exclude list, suggestions, statuses, sizes, and changes | [TimeMachine.swift](../../Sources/HDJanitorCore/TimeMachine.swift), [TmutilRunner.swift](../../Sources/HDJanitorCore/TmutilRunner.swift) |
-| App window | The SwiftUI window with its Findings and Time Machine sections and menus | [Sources/HDJanitor/](../../Sources/HDJanitor/), [ScanModel.swift](../../Sources/HDJanitor/ScanModel.swift), [TimeMachineModel.swift](../../Sources/HDJanitor/TimeMachineModel.swift) |
-| Tests | Tests of the core library and both models, on fixture trees with stand-ins | [Tests/HDJanitorCoreTests/](../../Tests/HDJanitorCoreTests/), [Fixture.swift](../../Tests/HDJanitorCoreTests/Fixture.swift), [FakeTrash.swift](../../Tests/HDJanitorCoreTests/FakeTrash.swift), [FakeTmutil.swift](../../Tests/HDJanitorCoreTests/FakeTmutil.swift), [RealScanTests.swift](../../Tests/HDJanitorCoreTests/RealScanTests.swift), [scripts/test.sh](../../scripts/test.sh) |
+| App window | The SwiftUI window with its Findings and Time Machine sections, menus, and admin mode | [Sources/HDJanitor/](../../Sources/HDJanitor/), [ScanModel.swift](../../Sources/HDJanitor/ScanModel.swift), [TimeMachineModel.swift](../../Sources/HDJanitor/TimeMachineModel.swift) |
+| Tests | Tests of the core library and both models, on fixture trees with stand-ins | [Tests/HDJanitorCoreTests/](../../Tests/HDJanitorCoreTests/), [Fixture.swift](../../Tests/HDJanitorCoreTests/Fixture.swift), [FakeTrash.swift](../../Tests/HDJanitorCoreTests/FakeTrash.swift), [FakeTmutil.swift](../../Tests/HDJanitorCoreTests/FakeTmutil.swift), [FakeHelper.swift](../../Tests/HDJanitorCoreTests/FakeHelper.swift), [RealScanTests.swift](../../Tests/HDJanitorCoreTests/RealScanTests.swift), [scripts/test.sh](../../scripts/test.sh) |
 | Reference scripts | The behavior reference for scanning, moving to the Trash, and excluding from Time Machine | [hd-janitor.py](../../reference/hd-janitor.py), [exclude-time-machine-cache.sh](../../reference/exclude-time-machine-cache.sh) |
 | Prompts and skills | Planned work as executable prompts, and the agent skills | [docs/prompts/](../prompts/README.md), [.agents/skills/](../../.agents/skills/), [AGENTS.md](../../AGENTS.md#skills) |
 
@@ -171,10 +181,12 @@ Check anything that depends on Full Disk Access with the app from `scripts/bundl
 - Every detector walks through `walk` under `WalkRules` and shares one `HardLinks` set, and only [FileReader.swift](../../Sources/HDJanitorCore/FileReader.swift) reads file contents.
 - `DiskScanner.scan` reads one open-file snapshot and the launch references before the detectors start, and `ScanContext.report` uses them to leave findings in use off the list.
 - `ScanModel` passes the confirmed findings to `TrashMover.move`, gets one `MoveResult` per item, and shrinks each row with `Finding.without`.
-- `TrashMover` checks each item against `ProtectedLocations`, its scan-time `Fingerprint`, and a fresh `OpenFiles` snapshot before it calls `Trash.move`.
+- `TrashMover` checks each item against `ProtectedLocations`, its scan-time `Fingerprint`, and a fresh `OpenFiles` snapshot before it calls `Trash.move`, or the helper's move for an item of a needs-admin finding.
+- `ScanModel` starts one `HelperProcess` when admin mode starts and passes it to every scan and move until admin mode ends.
+- In admin mode, `walk`, `WalkRules.entries`, `measure`, and `readPropertyList` ask the helper for what the owner's account cannot read, and the scan and the move judge in use by the helper's open-file snapshot.
 - `TimeMachineModel` reads exclusions, statuses, sizes, and suggestions from `TimeMachine`, which changes exclusions through `TmutilRunner`, implemented by `SystemTmutil`.
 - Time Machine suggestions read `backupFolders` and `CacheLocation.standard()`, the same tables the cache detector reads.
-- Tests replace the Trash, `sudo`, and the open-file snapshot through the `Trash` and `TmutilRunner` protocols and an injected snapshot, so no test moves a real file or runs the real `sudo`.
+- Tests replace the Trash, `sudo`, the helper, and the open-file snapshot through the `Trash`, `TmutilRunner`, and `AdminHelper` protocols, a stand-in `sudo`, and an injected snapshot, so no test moves a real file to the Trash, runs the real `sudo`, or runs anything as root.
 
 ### Design decisions
 
@@ -185,7 +197,7 @@ Check anything that depends on Full Disk Access with the app from `scripts/bundl
 - **The scripts are a behavior reference**: the app ports their rules and never calls them.
 - **Deleting moves to the Trash**: the app has no permanent delete, so the owner can recover anything it removed.
 - **Every finding the owner can move is selectable**: nothing is selected in advance, and caution findings need a second confirmation, so the owner makes every choice and the riskiest take two steps.
-- **A finding that needs administrator rights is listed and marked**: it is not selectable and the app does not move it, so moving files never needs elevation.
+- **A finding that needs administrator rights moves only in admin mode**: it is listed with a lock, it can be checked only in admin mode, and it then moves through the helper, so standard mode never needs elevation.
 - **Findings are ordered largest first**, by the space they occupy on disk, so the biggest gains show first.
 - **Move to Trash takes what is checked and shown**: one Select All checkbox works on the rows the category and risk filters show, and a check that a filter hides is neither counted nor moved, so the owner moves only what is in view.
 
@@ -193,7 +205,8 @@ Check anything that depends on Full Disk Access with the app from `scripts/bundl
 
 - **The owner chooses what a scan covers**: a scope and the number of days that sets the cutoff, so a scan can be a quick check of known junk or a full audit.
 - **The scan stays on the startup disk and out of the operating system**: it never enters another volume, `/System`, or a location under System Integrity Protection, which also keeps `/System/Volumes/Data` from counting `/Users` twice.
-- **Protected locations are never entered, or reported only by their contents**: the tables in [ProtectedLocations.swift](../../Sources/HDJanitorCore/ProtectedLocations.swift) keep system folders and other users' homes out and keep a finding from ever taking a whole root such as the home folder or `/Applications`.
+- **Protected locations are never entered, or reported only by their contents**: the tables in [ProtectedLocations.swift](../../Sources/HDJanitorCore/ProtectedLocations.swift) keep system folders out, keep a finding from ever taking a whole root such as the home folder or `/Applications`, and list nothing inside a system-support folder under `/Library`, whose removal may break macOS.
+- **Another user's home is entered only in admin mode, and only for its cache and log locations**: `Library/Caches`, `Library/Logs`, `.cache`, and the tool caches of the cache table are read and listed there, so no personal file or backup of another account is ever listed.
 
 #### Detectors
 
@@ -206,22 +219,24 @@ Check anything that depends on Full Disk Access with the app from `scripts/bundl
 - **An unused app goes to the Trash with its leftovers**: the app takes along its bundle-ID entries in the app-data folders that have gone unused as long as it has, and the launch items that name it, so removing an app does not strand its data.
 - **The kept copy is the one the owner most likely organized**: it is the copy outside Downloads, then the earliest created, then the one with the shortest path.
 - **Possible malware is reported at caution with every reason worded as a possible indicator**, because the detector cannot tell malice from an unusual setup.
+- **Needs admin follows what a move asks of the system**: a finding needs admin when the owner cannot write an item's folder, cannot write an item that is a folder, or the folder is sticky and the owner owns neither it nor the item.
 
 #### In use
 
 - **Something in use is not listed, unless it is possible malware**: in use covers open files, running programs, and what a launch item names, unless that launch item goes in the same finding, because removing what runs could break software.
 - **Possible malware in use is listed and stays in place when moved**, so the owner sees it while the Trash move still refuses to touch what runs.
 - **Without an open-file snapshot, the scan lists everything with one scan note that says so, and the Trash move moves nothing**, because listing is harmless and moving is not.
+- **In admin mode the helper takes the open-file snapshot as root**, so the scan and the move also see the files that root and other accounts hold open.
 
 #### Trash move
 
 `TrashMover.move` handles one item at a time in path order, with what goes with an unused app last, and the first step that fails leaves the item where it is:
 
-1. **Protected**: `isProtected` refuses protected locations, `~/Library`, the home folder and every folder above it, anything that is, holds, or lies inside the running app, and any path with a symbolic link in it.
+1. **Protected**: `isProtected` refuses protected locations, `~/Library`, the home folder and every folder above it, anything that is, holds, or lies inside the running app, and any path with a symbolic link in it, and in admin mode it lets through only the cache and log locations of another user's home.
 2. **Unchanged**: `measure` must give the scan-time fingerprint, and a folder whose walk could not read everything is skipped as unreadable.
 3. **Not in use**: the item must not be in use according to a snapshot at most two seconds old, with no exception for possible malware.
 4. **Duplicate**: a duplicate moves only when `sameContent` finds it equal byte for byte to a kept copy.
-5. **Move**: the item's device and inode are read once more just before `Trash.move`, which renames an item whose name is taken in the Trash, so Finder's Put Back restores it.
+5. **Move**: the item's device and inode are read once more just before `Trash.move`, which renames an item whose name is taken in the Trash, so Finder's Put Back restores it, and an item of a needs-admin finding moves through the helper, which checks its device and inode again and renames it into the owner's `~/.Trash` under a free name, with no Put Back.
 
 Rules that hold for the batch:
 
@@ -229,7 +244,7 @@ Rules that hold for the batch:
 - What goes with an unused app moves only when the app moved in the same batch, so the data of an app that stays is never touched.
 - A failed step or move is a `SkipReason` in that item's result, and the batch goes on.
 - Cancelling takes effect between items.
-- Nothing deletes, nothing asks for administrator rights, and nothing moves when the app runs as root.
+- Nothing deletes, nothing moves when the app runs as root, and only the helper moves as administrator, in admin mode and only the items of needs-admin findings.
 - The reference script moves one verified cache file at a time into a timestamped folder in `~/.Trash` and puts back a file that was swapped during the rename (`apply_selection`).
 
 #### Time Machine exclusions
@@ -240,6 +255,15 @@ Rules that hold for the batch:
 - **Anything but a clear status from `tmutil isexcluded` is unknown and cannot be picked**, because `tmutil` prints `[UNKNOWN]` and exits with 0 for a path it cannot read.
 - **The app asks for the password itself to change exclusions**: it starts `sudo` and `tmutil` without a shell and writes the password to `sudo`'s standard input, because macOS checks Full Disk Access for the app that starts the command, and its own password dialog runs commands under `authtrampoline`, which has none.
 - **A change is one `tmutil` call for the whole batch with one password**, it is never retried, and the statuses and list read again decide what changed.
+- **Time Machine changes keep their own password sheet in admin mode**, because the helper has no request that changes exclusions.
+
+#### Admin mode
+
+- **One password starts one helper for the whole of admin mode**: `sudo` starts the helper when the owner enters admin mode, and it runs until the owner leaves admin mode, the app quits, or it exits, so no action asks for the password again.
+- **The helper is a separate executable that answers four requests**: walk a folder's metadata under the walk rules, read one property list under the size cap, take the open-file snapshot, and move one path into the owner's `~/.Trash` after checking its device and inode, because the app itself never runs as root.
+- **The helper keeps every rule of the scan and the Trash move**: it enters no never-entered location but another user's cache and log locations, follows no link, reads no file contents but a property list, and never overwrites anything in the Trash.
+- **A scan started in admin mode reads what the owner's account cannot**, and the items it finds there are marked needs admin, so the move sends them through the helper.
+- **Admin mode is not remembered**: it has no timeout, ends when the helper exits, and starts again only with the warning and the password, so a relaunch is always in standard mode.
 
 #### App window
 
@@ -247,20 +271,22 @@ Rules that hold for the batch:
 - **The Trash confirmation names the review and caution findings and moves only what it showed**, so nothing checked after it opened goes along.
 - **The Time Machine shortcuts and Move to Trash are also on buttons in the window, none with Shift**, because a menu item keeps its enabled state from when its menu last opened and AppKit ignores Shift on a button.
 - **A table cell gets its model as a value**, because it can be built without the window's environment.
+- **The Admin Mode button is in the toolbar of both sections**, it shows a warning icon on a highlighted background in admin mode, and it is disabled while a scan or a move runs, so neither changes mode midway.
+- **The Trash confirmation names each finding that needs administrator rights**, so the owner confirms an administrator's move in the same sheet as any other.
 
 #### Safety rules
 
 The reference scripts and every implementation keep these rules:
 
-- **Regular account**: scanning and moving run as the logged-in owner and never as root, and elevation is limited to the `sudo` that runs `tmutil` for exclusions (`DiskScanner.validate`, `TrashMover.move`, `SystemTmutil`).
-- **Metadata-only scan**: the scan stays on the startup disk, never crosses a mount point or follows a symbolic link, skips cloud placeholders so that it never triggers a download, and reads file contents only to parse property lists and compare duplicates (`walk`, `readFile`).
+- **Regular account**: the app runs as the logged-in owner and never as root, and elevation is limited to the `sudo` that runs `tmutil` for exclusions and the `sudo` that starts the helper for admin mode (`DiskScanner.validate`, `TrashMover.move`, `SystemTmutil`, `HelperProcess`).
+- **Metadata-only scan**: the scan and the helper stay on the startup disk, never cross a mount point or follow a symbolic link, skip cloud placeholders so that they never trigger a download, and read file contents only to parse property lists and compare duplicates, which the helper never does (`walk`, `readFile`, `Helper`).
 - **Scanned content is data**: nothing found on disk is executed, imported, or unpacked, and metadata files are read with a size cap (`read_small` in the script, `readPropertyList` in the app).
 - **Launch items are inspected only**: they are never started, unloaded, or edited, their command lines are never printed, and a launch item's file moves only to the Trash, as an item of a finding the owner checked, when its program is gone, when it is possible malware, or with the unused app or the leftover data it names.
 - **Removal means Trash**: a removed item goes to the Trash, never overwrites anything there, and the owner is told where to recover it (`SystemTrash`, `TrashResults`).
 - **Verify immediately before moving**: an item that changed since the scan, or that another process is using, stays in place (`TrashMover`).
 - **Failures keep the file**: a failed check or move leaves the item where it was and is reported to the owner (`SkipReason`).
-- **Paths are untrusted text**: file names are sanitized before display (`plain` in the script, `sanitized` in the app) and never interpolated into a shell command, and the one command that runs as administrator takes each path as an argument of its own (`SystemTmutil`).
-- **The password is passed on, never kept**: the app asks for the owner's password only to change Time Machine exclusions and passes it from the sheet's field to `sudo`'s standard input, never storing, logging, or showing it or putting it in an argument or the environment, and neither the app nor `sudo` remembers it (`PasswordSheet`, `SystemTmutil`).
+- **Paths are untrusted text**: file names are sanitized before display (`plain` in the script, `sanitized` in the app) and never interpolated into a shell command, `tmutil` takes each path as an argument of its own, and the helper gets each path as a field of its own in a request (`SystemTmutil`, `HelperRequest`).
+- **The password is passed on, never kept**: the app asks for the owner's password only to change Time Machine exclusions and to start admin mode, and passes it from the sheet's field to `sudo`'s standard input once, never storing, logging, or showing it or putting it in an argument or the environment, and neither the app nor `sudo` remembers it (`PasswordSheet`, `AdminSheet`, `SystemTmutil`, `HelperProcess`).
 
 ## Known gaps
 
@@ -268,7 +294,7 @@ The reference scripts and every implementation keep these rules:
 - **The app counts an APFS clone in full.** A finding's size matches `du`, so removing a file that shares its blocks with a clone frees less than the size shown. Duplicates are the most affected, because a copy made in Finder is a clone. Start at `walk` in `FileWalker.swift` and `report` in `DuplicateDetector.swift`.
 - **A possible-malware file in a tool cache counts twice.** It is a `malware` finding and also lies inside that cache's finding, so moving the cache moves it too, which the move reports as moved with the cache. Start at `MalwareDetector.scan`.
 - **A finding that held a moved item cannot move until the next scan.** Moving a possible-malware file on its own changes the cache around it, so the cache then fails the fingerprint step as changed. Start at `TrashMover.move`.
-- **What the owner's account cannot see does not count as in use.** `lsof` lists only the owner's processes, so a file that a process of root or of another user holds open is not seen, though the program such a process runs is. A launch item the app may not read names nothing. Start at `OpenFiles.snapshot`.
+- **In standard mode, what the owner's account cannot see does not count as in use.** `lsof` lists only the owner's processes, so a file that a process of root or of another user holds open is not seen, though the program such a process runs is. A launch item the app may not read names nothing. Admin mode sees both. Start at `OpenFiles.snapshot`.
 - **A cache row inside another cache could never be moved.** The outer cache leaves the inner row's bytes out of its fingerprint, and the move measures the whole folder. No standard row nests, which a test checks. Start at `CacheDetector.scan`.
 - **Ordinary scripts in tool caches are reported as possible malware.** The Cargo registry, Xcode DerivedData, Gradle, and pnpm hold executables as a matter of course. Start at `MalwareDetector.scan`.
 - **A leftover can be listed although its vendor's app is installed, or late.** A helper or shared setting whose ID does not start with an installed app's ID is listed once it goes unused, such as `org.cups.printers`. An app that was removed recently is listed only after the cutoff passes, and so is data that stayed behind when its app moved. Entries that are not named after a bundle ID, such as `~/Library/Application Support/Figma`, are not collected, and neither they nor a helper with an ID of its own, such as `com.figma.agent`, go with an unused app. Start at `appDataEntries` and `coveringID` in `InstalledApps.swift`.
@@ -276,11 +302,12 @@ The reference scripts and every implementation keep these rules:
 - **A daemon that still runs from an uninstalled app's data is never listed.** Running keeps the data in use, so the leftover rule never reports it, and the launch item with it. Prompt [mvp/06](../prompts/mvp/06-orphan-daemons.md) owns the fix. Start at `LeftoverDetector.report`.
 - **Without Full Disk Access every scan notes `~/Library/Cookies`.** macOS guards that folder, so its entries join no finding until the access is granted. Start at `appDataFolders` in `JunkLocations.swift`.
 - **An access time can be old although the file is in use.** macOS refreshes it when a file is run or memory-mapped, but an ordinary read refreshes it only when it is older than the modification time. A file that is read daily and never edited can therefore be listed as unused, with a reason that says it was not opened. Start at `walk` in `FileWalker.swift`.
-- **`needsAdmin` reads only the parent folder.** Moving a folder also needs write permission on the folder itself, so an app that root owns in `/Applications` is not marked. It can be checked, and the move then skips it for missing permission. Start at `ScanContext.needsAdmin` in `DiskScanner.swift`.
 - **Findings that share a hard-linked file can trade its bytes.** They go to the finding that is read first, so a size can differ from scan to scan, and a small finding can drop below its minimum. Start at `HardLinks` in `FileWalker.swift`.
 - **The first scan after a restart is slow.** A Quick scan of a Mac with 64 GB of developer caches takes 90 seconds on a cold disk cache and 5 to 10 seconds when repeated. The time goes to reading folder metadata from disk.
+- **The helper can be swapped before admin mode starts.** The helper file is as writable by the owner's account as the app itself, so a program that runs as the owner could replace it before the next entry to admin mode, and `sudo` would then run that program as root. Start at `HelperProcess.start`.
+- **An item moved as administrator has no Put Back.** The helper renames it into `~/.Trash` and records no original location, so the owner restores it by dragging it out of the Trash, which asks for the password. Start at `Helper.move`.
 - **Full Disk Access does not survive a rebuild.** `scripts/bundle.sh` seals the app with an ad hoc signature, which changes with every build, so macOS asks for the grant again. A stable signing identity, on the [Roadmap](#roadmap), fixes this.
-- **The app's views have no automated check.** The tests cover the core library, `ScanModel`, and `TimeMachineModel`. The layout, the tables, the menus, the folder picker, the password sheet, the Trash sheet, Reveal in Finder, and Open Trash are verified by hand.
+- **The app's views have no automated check.** The tests cover the core library, `ScanModel`, and `TimeMachineModel`. The layout, the tables, the menus, the folder picker, the password sheets, the Admin Mode button, the Trash sheet, Reveal in Finder, and Open Trash are verified by hand.
 - **The Reason column runs past the window's right edge.** At the default window size the findings table's last column is cut off. Its text shows in full by scrolling, by widening the window, or on hover. Start at `FindingsTable`.
 - **Two Scan menu shortcuts can stay off.** Cancel Scan and Reveal in Finder keep the enabled state of the last time the menu was opened, so Command-period and Shift-Command-R can do nothing until it is. Seen with key events posted inside the app. The Cancel button and the context menu are not affected. Start at `ScanMenuItems`.
 - **An accented letter reaches `tmutil` in its decomposed form.** Foundation's `Process` rewrites é as e plus an accent in every argument. Both name the same folder on a macOS volume, and the app compares paths in a way that treats them as equal, but the exclude list then holds the decomposed spelling. Start at `runProcess` in `TmutilRunner.swift`.
@@ -291,7 +318,6 @@ The reference scripts and every implementation keep these rules:
 
 ## Roadmap
 
-- Let the owner give a password so that the app can read and move what the regular account cannot, which reverses the **Regular account** safety rule, as prompt [mvp/05](../prompts/mvp/05-administrator-rights.md) describes.
 - List the launch items of uninstalled apps that still run, which being in use keeps off the list today, as prompt [mvp/06](../prompts/mvp/06-orphan-daemons.md) describes.
 - Sign, notarize, and distribute the app with a stable identity, so that Full Disk Access survives an update.
 - Guide the owner through granting Full Disk Access.

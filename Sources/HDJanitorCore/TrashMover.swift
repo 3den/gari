@@ -1,7 +1,7 @@
 import Foundation
 
 /// Why an item stayed where it was.
-public enum SkipReason: Sendable, Hashable {
+public enum SkipReason: Error, Sendable, Hashable {
     /// A location that is never moved: the disk, the home folder, `~/Library`, a personal folder, or this app.
     case protected
     /// The item is a symbolic link, or lies behind one.
@@ -81,13 +81,15 @@ public struct TrashMover: Sendable {
 
     /// Moves every item it can and says what happened to each. One failure does not stop the batch, and nothing is
     /// ever deleted. Cancelling the task stops after the current item.
-    public func move(_ findings: [Finding], progress: @MainActor @Sendable (MoveResult) -> Void = { _ in }) async -> [MoveResult] {
+    /// With a helper, in admin mode, the items of a finding that needs administrator rights move through it.
+    public func move(_ findings: [Finding], helper: (any AdminHelper)? = nil,
+                     progress: @MainActor @Sendable (MoveResult) -> Void = { _ in }) async -> [MoveResult] {
         // In path order, so that a folder comes before anything inside it. What goes with an app comes after everything
         // else, because it moves only once its app has.
         let work = findings.flatMap { finding in
             finding.items.map { item in (finding: finding, item: item, isLate: finding.app.map { $0 != item } ?? false) }
         }.sorted { ($0.isLate ? 1 : 0, $0.item.path) < ($1.isLate ? 1 : 0, $1.item.path) }
-        let references = launchReferences(home: home)
+        let references = launchReferences(home: home, helper: helper)
         var open: (files: OpenFiles?, read: ContinuousClock.Instant)?
         var moved: [String] = []
         var results: [MoveResult] = []
@@ -105,14 +107,17 @@ public struct TrashMover: Sendable {
             } else {
                 // What was open two seconds ago says little about now.
                 if open.map({ ContinuousClock.now - $0.read > .seconds(2) }) ?? true {
-                    open = (await openFiles(), .now)
+                    // In admin mode the helper's snapshot also sees the processes of root and other accounts.
+                    let files = if let helper { helper.openFiles() } else { await openFiles() }
+                    open = (files, .now)
                 }
                 let inUse = open?.files.map { files in
                     InUse(open: files, references: references.filter { !moved.contains($0.launchItem) })
                 }
                 // A task of its own, so that cancelling the batch does not cut this item's checks short: a cancelled
                 // `walk` returns an incomplete tree.
-                outcome = await Task { await move(item, of: finding, inUse: inUse) }.value
+                let administrator = finding.needsAdmin ? helper : nil
+                outcome = await Task { await move(item, of: finding, inUse: inUse, helper: administrator) }.value
                 if outcome == .moved { moved.append(item.path) }
             }
             let result = MoveResult(finding: finding.id, item: item, outcome: outcome)
@@ -122,19 +127,16 @@ public struct TrashMover: Sendable {
         return results
     }
 
-    /// The verification sequence for one item. Every step that fails leaves the item where it is.
-    private func move(_ item: FindingItem, of finding: Finding, inUse: InUse?) async -> MoveOutcome {
+    /// The verification sequence for one item. Every step that fails leaves the item where it is. With a helper, the item
+    /// is read as administrator where the owner's account cannot read it, and it moves through the helper.
+    private func move(_ item: FindingItem, of finding: Finding, inUse: InUse?, helper: (any AdminHelper)?) async -> MoveOutcome {
         let path = item.path
         // 1. Never a protected location, and nothing that is reached through a link.
-        if isProtected(path) { return .skipped(.protected) }
-        var info = stat()
-        guard fstatat(AT_FDCWD, path, &info, AT_SYMLINK_NOFOLLOW_ANY) == 0 else {
-            return .skipped(errno == ELOOP ? .symbolicLink : .changed)
-        }
-        if info.st_mode & S_IFMT == S_IFLNK { return .skipped(.symbolicLink) }
+        if isProtected(path, asAdministrator: helper != nil) { return .skipped(.protected) }
+        do { _ = try state(path, helper: helper) } catch { return .skipped(error) }
 
         // 2. Still what the scan saw. The walk skips what every detector skips, so an unchanged item measures the same.
-        var rules = WalkRules()
+        var rules = WalkRules(helper: helper)
         rules.skip = { _, flags in ProtectedLocations.isRestricted(flags) }
         guard let now = await measure(path, rules: rules), now.fingerprint == item.fingerprint else { return .skipped(.changed) }
         guard now.complete else { return .skipped(.unreadable) }
@@ -150,8 +152,18 @@ public struct TrashMover: Sendable {
         }
 
         // 5. The checks took time, so the item must still be the same file when it moves.
-        guard fstatat(AT_FDCWD, path, &info, AT_SYMLINK_NOFOLLOW_ANY) == 0, info.st_dev == item.fingerprint.device,
+        guard let info = try? state(path, helper: helper), info.st_dev == item.fingerprint.device,
               info.st_ino == item.fingerprint.inode else { return .skipped(.changed) }
+        if let helper {
+            // The helper checks the device and inode once more as it renames the item into the owner's Trash.
+            switch helper.send(.move(path: path, device: info.st_dev, inode: info.st_ino)) {
+            case .moved: return .moved
+            case .failed(let error) where error == ESTALE || error == ENOENT: return .skipped(.changed)
+            case .failed(let error) where error == ELOOP: return .skipped(.symbolicLink)
+            case .failed(let error): return .skipped(.failed(String(cString: strerror(error))))
+            default: return .skipped(.failed("HD Janitor's helper did not answer"))
+            }
+        }
         do {
             try await trash.move(item.url)
         } catch {
@@ -160,13 +172,30 @@ public struct TrashMover: Sendable {
         return .moved
     }
 
-    /// The never-entered and never-reported-whole tables, plus `~/Library`, what holds the home folder, and this app.
-    func isProtected(_ path: String) -> Bool {
-        protected.covers(path) || protected.isNeverWhole(path) || path == home + "/Library" || isInside(home, path)
-            || app.map { isInside($0, path) || isInside(path, $0) } == true
+    /// The item's state without following a link, read through the helper when the owner's account may not look.
+    private func state(_ path: String, helper: (any AdminHelper)?) throws(SkipReason) -> stat {
+        var info = stat()
+        if fstatat(AT_FDCWD, path, &info, AT_SYMLINK_NOFOLLOW_ANY) != 0 {
+            let error = errno
+            guard isDenied(error), let listing = helper?.walk(path, device: nil, deep: false) else {
+                throw error == ELOOP ? .symbolicLink : .changed
+            }
+            guard let item = listing.item else { throw listing.error == ELOOP ? .symbolicLink : .changed }
+            info = item.info
+        }
+        if info.st_mode & S_IFMT == S_IFLNK { throw .symbolicLink }
+        return info
     }
 
-    /// Missing permission is a reason of its own, because moving never asks for administrator rights.
+    /// The never-entered, never-reported-whole, and never-listed tables, plus `~/Library`, what holds the home folder, and
+    /// this app. As administrator, the cache and log locations of another user's home are let through.
+    func isProtected(_ path: String, asAdministrator: Bool = false) -> Bool {
+        protected.covers(path) && !(asAdministrator && protected.isInOtherUsersCache(path, orItsFolder: false))
+            || protected.isNeverWhole(path) || ProtectedLocations.isNeverListed(path) || path == home + "/Library"
+            || isInside(home, path) || app.map { isInside($0, path) || isInside(path, $0) } == true
+    }
+
+    /// Missing permission is a reason of its own, because a move as the owner never asks for administrator rights.
     static func reason(for error: any Error) -> SkipReason {
         let errors = sequence(first: error as NSError) { $0.userInfo[NSUnderlyingErrorKey] as? NSError }
         let isDenied = errors.contains { error in

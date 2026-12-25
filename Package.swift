@@ -7,6 +7,7 @@ let package = Package(
     targets: [
         .target(name: "HDJanitorCore"),
         .executableTarget(name: "HDJanitor", dependencies: ["HDJanitorCore"]),
+        .executableTarget(name: "HDJanitorHelper", dependencies: ["HDJanitorCore"]),
         .testTarget(name: "HDJanitorCoreTests", dependencies: ["HDJanitorCore", "HDJanitor"]),
     ]
 )

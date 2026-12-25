@@ -1,4 +1,4 @@
-import Darwin
+import Foundation
 
 /// Locations a scan never enters, and folders it never reports as a whole.
 public struct ProtectedLocations: Sendable {
@@ -76,6 +76,36 @@ public struct ProtectedLocations: Sendable {
 
     public func isNeverWhole(_ path: String) -> Bool {
         neverWhole.contains(path) || neverWholeChildrenOf.contains(split(path).parent)
+    }
+
+    /// Folders under `/Library` whose removal may break macOS. Nothing inside them is listed, as administrator or not.
+    public static let systemSupport = [
+        "Extensions", "SystemExtensions", "DriverExtensions", "StagedExtensions", "StagedDriverExtensions", "KernelCollections",
+        "Filesystems", "Security", "DirectoryServices", "OpenDirectory", "Keychains", "Preferences", "Frameworks", "Components",
+        "Audio", "CoreMediaIO", "Printers", "Image Capture", "Input Methods", "Keyboard Layouts",
+    ].map { "/Library/" + $0 }
+
+    public static func isNeverListed(_ path: String) -> Bool {
+        systemSupport.contains { isInside(path, $0) }
+    }
+
+    /// The other users' homes, which admin mode enters for their cache and log locations alone.
+    public func otherHomes() -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: homesFolder)) ?? []).map { homesFolder + "/" + $0 }
+            .filter { isAnotherHome($0) && DiskScanner.device(of: $0) != nil }
+    }
+
+    /// Whether the path lies in a per-user cache or log location of another user's home, the only part of it that admin
+    /// mode reads and lists. A folder whose every entry is a cache counts only for its entries, unless `orItsFolder`.
+    public func isInOtherUsersCache(_ path: String, orItsFolder: Bool) -> Bool {
+        guard path.hasPrefix(homesFolder + "/") else { return false }
+        let name = path.dropFirst(homesFolder.count + 1).prefix { $0 != "/" }
+        let home = homesFolder + "/" + name
+        guard !name.isEmpty, isAnotherHome(home) else { return false }
+        return CacheLocation.standard().contains { row in
+            let location = row.resolved(home: home)
+            return !row.path.hasPrefix("/") && (row.eachEntry && !orItsFolder ? path.hasPrefix(location + "/") : isInside(path, location))
+        }
     }
 
     /// System Integrity Protection marks what it guards with this flag.

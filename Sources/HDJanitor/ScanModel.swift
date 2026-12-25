@@ -56,6 +56,7 @@ final class ScanModel {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let showInFinder: ([URL]) -> Void
     @ObservationIgnored private let showTrash: () -> Void
+    @ObservationIgnored private let startHelper: @Sendable (_ password: String, _ onExit: @escaping @Sendable () -> Void) async -> HelperStart
 
     private enum Key {
         static let scope = "scope"
@@ -65,12 +66,16 @@ final class ScanModel {
 
     init(scanner: DiskScanner = DiskScanner(), mover: TrashMover = TrashMover(), defaults: UserDefaults = .standard,
          showInFinder: @escaping ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) },
-         showTrash: @escaping () -> Void = { NSWorkspace.shared.open(URL.trashDirectory) }) {
+         showTrash: @escaping () -> Void = { NSWorkspace.shared.open(URL.trashDirectory) },
+         startHelper: @escaping @Sendable (_ password: String, _ onExit: @escaping @Sendable () -> Void) async -> HelperStart = {
+             await HelperProcess.start(password: $0, onExit: $1)
+         }) {
         self.scanner = scanner
         self.mover = mover
         self.defaults = defaults
         self.showInFinder = showInFinder
         self.showTrash = showTrash
+        self.startHelper = startHelper
         scope = defaults.string(forKey: Key.scope).flatMap(ScopeChoice.init) ?? .quick
         folders = (defaults.stringArray(forKey: Key.folders) ?? []).map { URL(filePath: $0, directoryHint: .isDirectory) }
         let days = defaults.integer(forKey: Key.days)
@@ -111,7 +116,7 @@ final class ScanModel {
         }
         let events: AsyncStream<ScanEvent>
         do {
-            events = try scanner.scan(options)
+            events = try scanner.scan(options, helper: helper)
         } catch {
             refusal = error.message
             isShowingRefusal = true
@@ -173,9 +178,10 @@ final class ScanModel {
         }
     }
 
-    /// A finding that needs administrator rights is never moved. Rows move during a scan, so nothing can be checked then.
+    /// A finding that needs administrator rights moves only in admin mode. Rows move during a scan, so nothing can be
+    /// checked then.
     func canCheck(_ row: FindingRow) -> Bool {
-        !row.finding.needsAdmin && !isScanning && pendingMove == nil
+        (!row.finding.needsAdmin || isAdmin) && !isScanning && pendingMove == nil
     }
 
     var canSelectAll: Bool {
@@ -216,7 +222,7 @@ final class ScanModel {
         isMoving = true
         movedSoFar = 0
         moveTask = Task {
-            let results = await mover.move(pendingMove.findings) { [weak self] _ in self?.movedSoFar += 1 }
+            let results = await mover.move(pendingMove.findings, helper: helper) { [weak self] _ in self?.movedSoFar += 1 }
             // Whatever lay inside a moved item is gone with it, whether or not it was checked.
             let gone = results.moved.map(\.url)
             if !gone.isEmpty { rows = rows.compactMap { $0.finding.without(gone).map(FindingRow.init) } }
@@ -236,6 +242,76 @@ final class ScanModel {
 
     func openTrash() {
         showTrash()
+    }
+
+    // MARK: Admin mode
+
+    /// The helper that reads and moves as administrator. Nil in standard mode.
+    private(set) var helper: (any AdminHelper)?
+    var isAdmin: Bool { helper != nil }
+    /// The Admin Mode sheet: the warning and the password in standard mode, Leave Admin Mode in admin mode.
+    var isShowingAdminSheet = false
+    private(set) var isEnteringAdmin = false
+    private(set) var isWrongAdminPassword = false
+    /// Why the helper did not start, other than a wrong password.
+    private(set) var adminFailure: String?
+    /// The start of the helper. Tests await it.
+    @ObservationIgnored private(set) var adminTask: Task<Void, Never>?
+    /// Counts the entries to admin mode, so that a helper that ends late cannot end a later one.
+    @ObservationIgnored private var adminSession = 0
+
+    /// Neither a scan nor a move changes mode midway.
+    var canChangeAdminMode: Bool {
+        !isScanning && !isMoving
+    }
+
+    func showAdminSheet() {
+        guard canChangeAdminMode else { return }
+        isWrongAdminPassword = false
+        adminFailure = nil
+        isShowingAdminSheet = true
+    }
+
+    func closeAdminSheet() {
+        if !isEnteringAdmin { isShowingAdminSheet = false }
+    }
+
+    /// Starts the helper with the password, which goes to `sudo` and is not kept here.
+    func enterAdmin(password: String) {
+        guard !isAdmin, !isEnteringAdmin, canChangeAdminMode, !password.isEmpty else { return }
+        isEnteringAdmin = true
+        isWrongAdminPassword = false
+        adminFailure = nil
+        adminSession += 1
+        let session = adminSession
+        adminTask = Task {
+            let start = await startHelper(password) { [weak self] in
+                Task { @MainActor in self?.helperEnded(session) }
+            }
+            isEnteringAdmin = false
+            switch start {
+            case .started(let helper):
+                self.helper = helper
+                isShowingAdminSheet = false
+            case .wrongPassword:
+                isWrongAdminPassword = true
+            case .failed(let message):
+                adminFailure = message
+            }
+        }
+    }
+
+    func leaveAdmin() {
+        helper?.stop()
+        helperEnded()
+        isShowingAdminSheet = false
+    }
+
+    /// Standard mode again: what only admin mode can move is unchecked.
+    private func helperEnded(_ session: Int? = nil) {
+        guard isAdmin, session.map({ $0 == adminSession }) ?? true else { return }
+        helper = nil
+        checked.subtract(rows.filter(\.finding.needsAdmin).map(\.id))
     }
 
     private func apply(_ event: ScanEvent) {

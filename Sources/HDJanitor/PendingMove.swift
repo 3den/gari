@@ -20,6 +20,8 @@ struct PendingMove: Identifiable {
     let review: [String]
     /// The caution findings by name. The move needs a second yes for them.
     let caution: [String]
+    /// The items of the findings that need administrator rights, by name. They move through the helper.
+    let needsAdmin: [String]
     /// Moving a launch item's file does not stop a job that is already loaded.
     let hasLaunchItem: Bool
 
@@ -29,8 +31,8 @@ struct PendingMove: Identifiable {
             let found = findings.filter { $0.risk == risk }
             return found.isEmpty ? nil : Total(risk: risk, count: found.count, size: found.reduce(0) { $0 + $1.size })
         }
-        func names(_ risk: RiskTier) -> [String] {
-            findings.filter { $0.risk == risk }.flatMap { finding -> [String] in
+        func names(_ findings: [Finding]) -> [String] {
+            findings.flatMap { finding -> [String] in
                 // The folder that the items of a leftover, a duplicate, or an app share can be `~` or `/`, so each is named.
                 if finding.category != .unusedFile {
                     return finding.items.map { displayPath($0.url, home: home) }
@@ -38,8 +40,9 @@ struct PendingMove: Identifiable {
                 return ["\(displayPath(finding.location, home: home)): \(finding.items.count.formatted()) files"]
             }
         }
-        review = names(.review)
-        caution = names(.caution)
+        review = names(findings.filter { $0.risk == .review })
+        caution = names(findings.filter { $0.risk == .caution })
+        needsAdmin = names(findings.filter(\.needsAdmin))
         hasLaunchItem = findings.contains { $0.items.contains { isLaunchItem($0.url, home: home) } }
     }
 

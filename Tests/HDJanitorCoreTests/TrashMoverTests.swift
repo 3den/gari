@@ -311,6 +311,78 @@ struct TrashMoverTests {
         #expect(await mover().move([withoutApp]).map(\.outcome) == [.moved])
     }
 
+    // MARK: Admin mode
+
+    private func needingAdmin(_ paths: String...) async throws -> Finding {
+        var items: [FindingItem] = []
+        for path in paths { items.append(try await item(path)) }
+        return Finding(id: "admin:" + paths[0], category: .unusedFolder, items: items, size: 1, risk: .caution, reason: "",
+                       detector: "test", needsAdmin: true)
+    }
+
+    @Test func adminMoveGoesToTheOwnersTrashWithoutOverwriting() async throws {
+        try fixture.file("home/.Trash/RootOwned", bytes: 7)
+        try fixture.file("Library/Application Support/RootOwned/data.bin")
+        let rootOwned = fixture.path("Library/Application Support/RootOwned")
+        let owners = split(try fixture.file("home/Library/Caches/com.example/blob.bin")).parent
+        let findings = [try await needingAdmin(rootOwned), try await finding(owners)]
+        chmod(fixture.path("Library/Application Support"), 0o555)
+        let helper = FakeHelper(home: fixture.path("home"), locked: [fixture.path("Library/Application Support")])
+
+        let results = await mover().move(findings, helper: helper)
+
+        #expect(results.map(\.outcome) == [.moved, .moved])
+        #expect(exists(rootOwned) == false && exists(owners) == false)
+        #expect(exists(fixture.path("home/.Trash/RootOwned 2/data.bin")), "moved under another name")
+        #expect(try Data(contentsOf: fixture.url("home/.Trash/RootOwned")) == Data(repeating: 0x5a, count: 7), "nothing is overwritten")
+        #expect(trash.moved == [owners], "the owner's item moves as the owner, through the Trash that keeps Put Back")
+    }
+
+    @Test func movingAsAdministratorKeepsEveryStep() async throws {
+        let users = fixture.path("Users")
+        let me = try fixture.folder("Users/me")
+        try fixture.folder("Users/me/.Trash")
+        var protected = ProtectedLocations.standard(home: me)
+        protected.enteredOnlyFor[users] = ["me", "Shared"]
+        protected.homesFolder = users
+        let unchanged = try fixture.file("Library/Admin/unchanged.bin")
+        let changed = try fixture.file("Library/Admin/changed.bin")
+        let linked = try fixture.file("Library/Admin/linked.bin")
+        let precious = try fixture.file("Library/precious.bin")
+        let ownerOpen = try fixture.file("Library/Admin/owner-open.bin")
+        let rootOpen = try fixture.file("Library/Admin/root-open.bin")
+        let spotify = split(try fixture.file("Users/alex/Library/Caches/com.spotify.client/data.bin")).parent
+        let report = try fixture.file("Users/alex/Documents/old-report.pdf")
+        var findings: [Finding] = []
+        for path in [unchanged, changed, linked, ownerOpen, rootOpen, spotify, report] { findings.append(try await needingAdmin(path)) }
+        let library = FindingItem(url: URL(filePath: "/Library"), fingerprint: Fingerprint(device: 0, inode: 0, size: 0, modified: 0))
+        findings.append(Finding(id: "admin:/Library", category: .unusedFolder, items: [library], size: 0, risk: .caution, reason: "",
+                                detector: "test", needsAdmin: true))
+        try Data(repeating: 1, count: 9000).write(to: URL(filePath: changed))
+        try FileManager.default.removeItem(atPath: linked)
+        try FileManager.default.createSymbolicLink(atPath: linked, withDestinationPath: precious)
+        chmod(fixture.path("Library/Admin"), 0o555)
+        chmod(fixture.path("Users/alex"), 0)
+        let helper = FakeHelper(home: me, protected: protected, locked: [fixture.path("Library/Admin"), fixture.path("Users/alex")],
+                                open: OpenFiles(paths: [ownerOpen, rootOpen]))
+        let mover = TrashMover(trash: trash, home: URL(filePath: me), app: nil, protected: protected,
+                               openFiles: { OpenFiles(paths: [ownerOpen]) })
+
+        let results = await mover.move(findings, helper: helper)
+
+        let outcomes = Dictionary(uniqueKeysWithValues: results.map { ($0.item.path, $0.outcome) })
+        #expect(outcomes == [
+            unchanged: .moved, changed: .skipped(.changed), linked: .skipped(.symbolicLink), ownerOpen: .skipped(.inUse),
+            // Only the helper's list of open files, which sees every process, names it.
+            rootOpen: .skipped(.inUse), "/Library": .skipped(.protected), spotify: .moved, report: .skipped(.protected),
+        ])
+        #expect(exists(fixture.path("Users/me/.Trash/unchanged.bin")))
+        #expect(exists(fixture.path("Users/me/.Trash/com.spotify.client/data.bin")), "another user's cache goes to the owner's Trash")
+        #expect(exists(precious))
+        #expect(trash.moved.isEmpty, "every item of a finding that needs administrator rights goes through the helper")
+        // A move while the app runs as root is refused before any step, as `move` checks first; no test runs as root.
+    }
+
     @Test func progressHearsOfEachItemInOrder() async throws {
         let first = try fixture.file("home/a.bin")
         let second = try fixture.file("home/b.bin")

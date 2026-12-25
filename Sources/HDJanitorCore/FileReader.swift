@@ -66,13 +66,22 @@ func sameContent(_ first: String, _ second: String) -> Bool {
     } ?? false
 }
 
-/// A property list of at most `limit` bytes whose top level is a dictionary.
-func readPropertyList(_ path: String, limit: Int) -> [String: Any]? {
-    let data: Data? = readFile(path) { descriptor, info in
+/// The bytes of a file of at most `limit` bytes. Nil, with `errno` set when the file could not be opened, otherwise.
+func readSmallFile(_ path: String, limit: Int) -> Data? {
+    readFile(path) { descriptor, info in
         guard info.st_size <= limit else { return nil }
         var data = Data(count: limit + 1)
         guard let count = data.withUnsafeMutableBytes({ read(descriptor, at: 0, into: $0) }), count <= limit else { return nil }
         return data.prefix(count)
+    }
+}
+
+/// A property list of at most `limit` bytes whose top level is a dictionary. One the owner may not read comes from the
+/// helper, which only reads it: it is parsed here.
+func readPropertyList(_ path: String, limit: Int, helper: (any AdminHelper)? = nil) -> [String: Any]? {
+    var data = readSmallFile(path, limit: limit)
+    if data == nil, isDenied(errno), let helper, case .propertyList(let bytes) = helper.send(.propertyList(path: path, limit: limit)) {
+        data = bytes
     }
     return data.flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) } as? [String: Any]
 }

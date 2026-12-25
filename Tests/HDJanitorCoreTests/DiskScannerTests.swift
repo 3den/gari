@@ -301,4 +301,122 @@ struct DiskScannerTests {
         #expect(result.findings.filter { $0.category == .duplicate }.flatMap(\.related).allSatisfy { $0.lastPathComponent.hasSuffix("copy.bin") })
         #expect(found.keys.count == 5)
     }
+
+    // MARK: Admin mode
+
+    @Test func scanInAdminModeReadsUnreadableLocations() async throws {
+        try fixture.file("x/RootOnly/old.bin")
+        try fixture.file("x/Never/old.bin")
+        try fixture.file("x/Guarded/old.bin")
+        try fixture.file("x/Users/alex/Documents/old.bin")
+        fixture.age("x", days: 400)
+        for name in ["RootOnly", "Never", "Guarded"] { chmod(fixture.path("x/" + name), 0) }
+        var protected = ProtectedLocations.standard(home: fixture.root)
+        protected.neverEntered.insert(fixture.path("x/Never"))
+        protected.enteredOnlyFor[fixture.path("x/Users")] = ["me"]
+        protected.homesFolder = fixture.path("x/Users")
+        let scanner = fixture.scanner([UnusedItemDetector(junkFolders: [], cacheLocations: [], protected: protected)])
+        let options = ScanOptions.fixture(.folders([fixture.url("x")]))
+        let helper = FakeHelper(home: fixture.root, protected: protected, locked: [fixture.path("x/RootOnly")],
+                                guarded: [fixture.path("x/Guarded")])
+
+        let standard = try await scanner.run(options)
+        let admin = try await scanner.run(options, helper: helper)
+
+        #expect(standard.findings.isEmpty)
+        #expect(Set(standard.notes.map { [$0.location.path(percentEncoded: false), $0.reason] }) == [
+            [fixture.path("x/RootOnly"), "Permission denied"], [fixture.path("x/Guarded"), "Permission denied"],
+            [fixture.path("x/Users/alex"), "Another user's home folder"],
+        ])
+        #expect(admin.paths(under: fixture.root) == ["x/RootOnly"])
+        #expect(admin.findings.map(\.needsAdmin) == [true])
+        #expect(admin.notes.map(\.location) == [fixture.url("x/Guarded")], "what the helper read is no note, and another home is read under R6")
+        #expect(admin.notes.first?.reason.contains("Full Disk Access") == true)
+        #expect(helper.requests.contains { if case .walk(let path, _, _) = $0 { path.hasPrefix(fixture.path("x/Never")) } else { false } } == false,
+                "a never-entered location is not entered as administrator either")
+
+        // A disk mounted elsewhere stays out, with the same note.
+        try fixture.file("Downloads/old/x.bin")
+        fixture.age("Downloads", days: 400)
+        let device = try #require(DiskScanner.device(of: fixture.root))
+        let elsewhere = DiskScanner(detectors: [UnusedItemDetector(junkFolders: [JunkFolder("Downloads", "Download")], cacheLocations: [])],
+                                    home: fixture.url(""), applications: fixture.url("Apps"), startupDevice: device &+ 1,
+                                    openFiles: { OpenFiles() })
+        let mounted = try await elsewhere.run(.fixture(.home), helper: helper)
+        #expect(mounted.findings.isEmpty)
+        #expect(mounted.notes.contains { $0.reason == "On another disk" })
+    }
+
+    @Test func otherUsersHomeListsJunkButNoPersonalFile() async throws {
+        let users = fixture.path("Users")
+        let me = try fixture.folder("Users/me")
+        try fixture.file("Users/me/Movies/trip.mov", bytes: 20_000)
+        let alex = users + "/alex"
+        let junk = ["Library/Caches/com.spotify.client", "Library/Logs/DiagnosticReports", ".npm/_cacache"]
+        for folder in junk { try fixture.file("Users/alex/" + folder + "/data.bin", bytes: 30_000) }
+        for file in [
+            "Documents/old-report.pdf", "Pictures/Photos Library.photoslibrary/database.db", "Music/Music/library.musicdb",
+            "Library/Application Support/MobileSync/Backup/0000-0001/Manifest.db", "Downloads/installer.dmg",
+            "Library/Application Support/com.example.gone/data.bin",
+        ] { try fixture.file("Users/alex/" + file, bytes: 50_000) }
+        try fixture.file("Users/alex/Movies/trip.mov", bytes: 20_000)
+        fixture.age("Users", days: 400)
+        chmod(alex, 0)
+        var protected = ProtectedLocations.standard(home: me)
+        protected.enteredOnlyFor[users] = ["me", "Shared"]
+        protected.homesFolder = users
+        let detectors: [any Detector] = [
+            CacheDetector(protected: protected), UnusedItemDetector(protected: protected),
+            UnusedAppDetector(protected: protected, appLastUsed: { _ in .distantPast }, spotlightIDs: { ["com.example.installed"] }),
+            LeftoverDetector(spotlightIDs: { ["com.example.installed"] }), DuplicateDetector(protected: protected), MalwareDetector(),
+        ]
+        let scanner = DiskScanner(detectors: detectors, home: URL(filePath: me), applications: fixture.url("Apps"), openFiles: { OpenFiles() })
+        let helper = FakeHelper(home: me, protected: protected, locked: [alex])
+
+        let result = try await scanner.run(.fixture(.folders([URL(filePath: users)])), helper: helper)
+
+        let listed = result.findings.filter { $0.items.contains { isInside($0.path, alex) } }
+        #expect(Set(listed.map(\.id)) == Set(junk.map { "cache:" + alex + "/" + $0 }))
+        #expect(listed.allSatisfy { $0.category == .cache && $0.needsAdmin })
+        #expect(result.notes.filter { isInside($0.location.path(percentEncoded: false), alex) }.isEmpty)
+    }
+
+    @Test func folderTheOwnerCannotWriteNeedsAdmin() async throws {
+        let rootOwned = try fixture.folder("ro/RootOwned")
+        chmod(rootOwned, 0o555)
+        chmod(fixture.path("ro"), 0o555)
+        let rootApp = try fixture.folder("Applications/Root.app")
+        chmod(rootApp, 0o555)
+        let mineApp = try fixture.folder("Applications/Mine.app")
+        let rootLog = try fixture.file("Library/Caches/root.log")
+        chmod(rootLog, 0o444)
+        // A sticky folder of root's that macOS makes, with a file of another account's in it.
+        let report = "/Users/Shared/.localized"
+        var info = stat()
+        try #require(lstat(report, &info) == 0 && info.st_uid != getuid())
+        try #require(lstat("/Users/Shared", &info) == 0 && info.st_mode & S_ISVTX != 0 && info.st_uid != getuid())
+        let mine = "/private/tmp/hdjanitor-\(UUID().uuidString).log"
+        try Data("x".utf8).write(to: URL(filePath: mine))
+        defer { try? FileManager.default.removeItem(atPath: mine) }
+        let findings = [rootOwned, rootApp, mineApp, report, mine, rootLog].map { finding($0, size: 1) }
+
+        let result = try await fixture.scanner([NeedsAdminProbe(findings: findings)]).run(ScanOptions())
+
+        let needsAdmin = Dictionary(uniqueKeysWithValues: result.findings.map { ($0.items[0].path, $0.needsAdmin) })
+        #expect(needsAdmin == [rootOwned: true, rootApp: true, mineApp: false, report: true, mine: false, rootLog: false])
+    }
+}
+
+/// Reports what it is given, marked as the scan judges what needs administrator rights.
+private struct NeedsAdminProbe: Detector {
+    let id = "probe"
+    let title = "Probe"
+    let findings: [Finding]
+
+    func scan(_ context: ScanContext) async {
+        for var finding in findings {
+            finding.needsAdmin = context.needsAdmin(finding.items[0].path)
+            context.report(finding)
+        }
+    }
 }

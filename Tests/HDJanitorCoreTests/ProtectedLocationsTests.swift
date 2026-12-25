@@ -63,4 +63,24 @@ struct ProtectedLocationsTests {
     func ordinaryFolderMayBeReportedWhole(path: String) {
         #expect(protected.isNeverWhole(path) == false)
     }
+
+    @Test(arguments: [
+        ("/Library/Extensions/Foo.kext", false), ("/Library/Security/SecurityAgentPlugins/Foo.bundle", false),
+        ("/Library/Audio/Plug-Ins/HAL/Foo.driver", false), ("/Library/Caches/com.example", true),
+        ("/Library/PrivilegedHelperTools/com.example.helper", true),
+    ])
+    func systemSupportFoldersAreNeverListed(path: String, listed: Bool) async throws {
+        let fixture = try Fixture()
+
+        let result = try await fixture.scanner([AdminFixedDetector(findings: [finding(path, size: 150_000_000)])]).run(ScanOptions())
+
+        #expect(result.findings.map(\.id) == (listed ? ["stub:" + path] : []))
+        for name in [
+            "Extensions", "SystemExtensions", "DriverExtensions", "StagedExtensions", "StagedDriverExtensions", "KernelCollections",
+            "Filesystems", "Security", "DirectoryServices", "OpenDirectory", "Keychains", "Preferences", "Frameworks", "Components",
+            "Audio", "CoreMediaIO", "Printers", "Image Capture", "Input Methods", "Keyboard Layouts",
+        ] {
+            #expect(ProtectedLocations.isNeverListed("/Library/" + name + "/Foo"))
+        }
+    }
 }

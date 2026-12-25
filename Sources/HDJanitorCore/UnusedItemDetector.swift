@@ -64,15 +64,16 @@ public struct UnusedItemDetector: Detector {
         rules.cutoff = context.cutoff.nanoseconds
         rules.skipFiles = Set(leftovers.map(\.fingerprint.inode))
         rules.skip = { path, flags in
-            if protected.isAnotherHome(path) { context.note(path, "Another user's home folder") }
+            // In admin mode the cache detector reads what another user's home may list.
+            if context.helper == nil && protected.isAnotherHome(path) { context.note(path, "Another user's home folder") }
             return excluded.contains(path) || leftoverPaths.contains(path) || protected.isNeverEntered(path, flags: flags)
         }
         for root in roots {
-            guard let info = rules.start(root), info.st_mode & S_IFMT == S_IFDIR else { continue }
+            guard let (info, listing) = rules.start(root), info.st_mode & S_IFMT == S_IFDIR else { continue }
             let pass = Pass(detector: self, context: context, protected: protected, roots: Set(candidates), device: info.st_dev,
                             skipFiles: rules.skipFiles)
             rules.finish = { tree, directory in pass.finish(&tree, directory) }
-            _ = await walk(root, modified: info.st_mtimespec.nanoseconds, rules: rules)
+            _ = await walk(root, modified: info.st_mtimespec.nanoseconds, rules: rules, listing: listing)
         }
     }
 
@@ -129,7 +130,7 @@ public struct UnusedItemDetector: Detector {
         }
 
         private func reportFiles(in directory: WalkedDirectory) {
-            let files = oldFiles(in: directory.path, cutoff: cutoff, device: device, skipping: skipFiles)
+            let files = oldFiles(in: directory, cutoff: cutoff, device: device, skipping: skipFiles, rules: context.walkRules())
             guard !files.isEmpty else { return }
             let prefix = directory.path == "/" ? "/" : directory.path + "/"
             let items = files.map { FindingItem(url: URL(filePath: prefix + $0.name), fingerprint: $0.fingerprint) }

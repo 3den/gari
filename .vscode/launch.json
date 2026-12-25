@@ -19,6 +19,26 @@
       "target": "HDJanitor",
       "configuration": "release",
       "preLaunchTask": "swift: Build Release HDJanitor"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:hdjanitor}",
+      "name": "Debug HDJanitorHelper",
+      "target": "HDJanitorHelper",
+      "configuration": "debug",
+      "preLaunchTask": "swift: Build Debug HDJanitorHelper"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:hdjanitor}",
+      "name": "Release HDJanitorHelper",
+      "target": "HDJanitorHelper",
+      "configuration": "release",
+      "preLaunchTask": "swift: Build Release HDJanitorHelper"
     }
   ]
 }

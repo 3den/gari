@@ -5,15 +5,25 @@ public struct CacheDetector: Detector {
     public let id = "caches"
     public let title = "Caches"
     let locations: [CacheLocation]
+    let protected: ProtectedLocations?
 
-    public init(locations: [CacheLocation] = CacheLocation.standard()) {
+    /// `protected` defaults to the standard tables for the scanned home folder.
+    public init(locations: [CacheLocation] = CacheLocation.standard(), protected: ProtectedLocations? = nil) {
         self.locations = locations
+        self.protected = protected
     }
 
     public func scan(_ context: ScanContext) async {
         let home = context.home
         let scope = context.options.scope
-        let rows = locations.map { (path: $0.resolved(home: home), row: $0) }
+        var rows = locations.map { (path: $0.resolved(home: home), row: $0) }
+        // In admin mode, another user's home is read for its own cache and log locations, and nothing else.
+        if context.helper != nil {
+            let perUser = locations.filter { !$0.path.hasPrefix("/") }
+            for other in (protected ?? .standard(home: home)).otherHomes() {
+                rows += perUser.map { (path: $0.resolved(home: other), row: $0) }
+            }
+        }
         func isInScope(_ path: String) -> Bool {
             scope.contains(path, home: home, applications: context.applications)
         }
