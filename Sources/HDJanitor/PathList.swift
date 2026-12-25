@@ -1,15 +1,21 @@
 import SwiftUI
 
-/// Paths in a list that scrolls once it is longer than a few lines.
+/// A group of paths in the confirmation's shared scroll view.
 struct PathList: View {
+    let title: String
     let lines: [String]
 
     var body: some View {
-        List(lines, id: \.self) { line in
-            Text(line)
-                .truncationMode(.middle)
-                .help(line)
+        if !lines.isEmpty {
+            LazyVStack(alignment: .leading, spacing: 8) {
+                Text(title)
+                    .font(.headline)
+                ForEach(lines.indices, id: \.self) { index in
+                    Text(lines[index])
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.top, 6)
         }
-        .frame(height: min(CGFloat(lines.count) * 24 + 16, 140))
     }
 }

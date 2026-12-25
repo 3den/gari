@@ -6,18 +6,23 @@ struct AdminModeButton: View {
     @Environment(ScanModel.self) private var model
 
     var body: some View {
-        Group {
-            if model.isAdmin {
-                Button("Admin Mode", systemImage: "exclamationmark.triangle.fill", action: model.showAdminSheet)
-                    .buttonStyle(.borderedProminent)
-                    .tint(.orange)
-                    .help("Admin mode is on: HD Janitor reads and moves what other accounts and macOS own")
-            } else {
-                Button("Admin Mode", systemImage: "lock.shield", action: model.showAdminSheet)
-                    .help("Let HD Janitor read and move what your account cannot, after a warning and your password")
+        let active = model.isAdmin
+        Button(action: model.showAdminSheet) {
+            Label {
+                Text("Admin Mode")
+            } icon: {
+                // Reserve the larger symbol's space in both modes.
+                ZStack {
+                    Image(systemName: "lock.shield").opacity(active ? 0 : 1)
+                    Image(systemName: "exclamationmark.triangle.fill").opacity(active ? 1 : 0)
+                }
             }
         }
         .labelStyle(.titleAndIcon)
+        .background(.orange.quaternary.opacity(active ? 1 : 0), in: .buttonBorder)
+        .accessibilityValue(active ? "On" : "Off")
+        .help(active ? "Admin mode is on. HD Janitor can read and move what other accounts and macOS own."
+              : "Let HD Janitor read and move what your account cannot, after a warning and your password")
         .disabled(!model.canChangeAdminMode)
     }
 }

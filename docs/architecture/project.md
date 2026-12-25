@@ -268,11 +268,11 @@ Rules that hold for the batch:
 #### App window
 
 - **The window has one Findings section and one Time Machine section**, chosen in the sidebar, and it reopens on the last section and the last scan choices.
-- **The Trash confirmation names the review and caution findings and moves only what it showed**, so nothing checked after it opened goes along.
+- **The Trash confirmation names the review and caution findings in one scrolling area and moves only what it showed**, so nothing checked after it opened goes along.
 - **The Time Machine shortcuts and Move to Trash are also on buttons in the window, none with Shift**, because a menu item keeps its enabled state from when its menu last opened and AppKit ignores Shift on a button.
 - **A table cell gets its model as a value**, because it can be built without the window's environment.
-- **The Admin Mode button is in the toolbar of both sections**, it shows a warning icon on a highlighted background in admin mode, and it is disabled while a scan or a move runs, so neither changes mode midway.
-- **The Trash confirmation names each finding that needs administrator rights**, so the owner confirms an administrator's move in the same sheet as any other.
+- **The native Admin Mode toolbar button in both sections shows a warning icon on an orange background while active** and is disabled during a scan or move so neither changes mode midway.
+- **The Trash confirmation names each finding that needs administrator rights** and explains how to restore those items separately because Finder's Put Back works only for regular moves.
 
 #### Safety rules
 

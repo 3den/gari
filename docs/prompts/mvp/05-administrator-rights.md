@@ -1,6 +1,6 @@
 # Administrator rights
 
-**Status:** Partial: waits on the owner's three by-hand checks with the bundled app.
+**Status:** Done
 
 ## Goal
 
@@ -15,12 +15,12 @@ Add an admin mode that the owner turns on from the window's toolbar with one pas
 
 ## Behavior
 
-R1. The window's toolbar has an Admin Mode button in both sections. In standard mode it opens a sheet with a warning, a password field, Cancel and Enter Admin Mode, and one correct password turns admin mode on. In admin mode the button shows a warning icon on a highlighted background, and it opens a sheet with Leave Admin Mode and Close. The warning shows on every entry, and nothing offers "do not ask again".
+R1. Both sections have a native macOS toolbar button labeled “Admin Mode” that keeps the same width and height when the mode changes. In standard mode it opens a sheet with a warning, a password field, Cancel and Enter Admin Mode, and one correct password turns admin mode on. In admin mode the button retains native feedback, shows a warning icon on an orange background, and opens a sheet with Leave Admin Mode and Close. The warning shows on every entry, and nothing offers "do not ask again".
 
 | Mode | Owner | Result |
 | --- | --- | --- |
 | standard | clicks Admin Mode | the sheet warns that HD Janitor can then read and move what other accounts and macOS own, that removing such an item can stop software working for every account on this Mac, and that what macOS privacy protection guards still needs Full Disk Access |
-| standard, sheet open | gives the correct password and chooses Enter Admin Mode | admin mode; the button shows the warning icon on a highlighted background |
+| standard, sheet open | gives the correct password and chooses Enter Admin Mode | the button still reads “Admin Mode” and stays the same size. Its warning icon and orange background are visible without hovering in Findings and Time Machine in both light and dark appearances. |
 | standard, sheet open | gives a wrong password | the sheet stays open and says the password was wrong; standard mode |
 | standard, sheet open | leaves the field empty | Enter Admin Mode is disabled; no process starts |
 | standard, sheet open | chooses Cancel | standard mode; no process started |
@@ -38,6 +38,8 @@ R2. In admin mode a `needsAdmin` finding can be checked, and Move to Trash moves
 | admin | same | the Trash confirmation names it under Needs administrator rights; after it, `moved` into `~/.Trash`, and the results say where |
 | admin | same, with an item of that name already in `~/.Trash` | `moved` under another name; nothing in the Trash is overwritten |
 | admin | same, and `~/Library/Caches/com.example`, the owner's | both move; the owner's moves as the owner and keeps Put Back |
+| admin | enough review, caution and administrator items to overflow the confirmation | at most one scrollbar for the entire sheet, with all named items and warnings reachable together. Finder's Put Back applies to regular moves. To restore an administrator move, drag the item out of the Trash and enter the password when asked. Caution still needs a separate acknowledgement. |
+| standard | enough review and caution items to overflow the confirmation | at most one scrollbar, with both groups named, the caution acknowledgement and no administrator warning |
 | admin | `/Users/alex/Library/Caches/com.spotify.client`, another user's, `needsAdmin` | `moved`, into the owner's `~/.Trash` |
 | admin | the first admin row, with the Trash confirmation cancelled | nothing moves |
 
@@ -134,6 +136,8 @@ R8. A finding is `needsAdmin` when the owner's account cannot move one of its it
 - A finding in another user's home moves through the helper into the owner's `~/.Trash`. `TrashMover.isProtected` lets through only R6's allow-listed locations in other homes; anything else there stays `protected` (chosen 2026-12-13).
 - `ProtectedLocations` gains a never-listed table of system-support folders under `/Library` (R7), settled here for `mvp/06` to reuse. `/Library/PrivilegedHelperTools` stays out of it.
 - The admin confirmation for trashing is the existing Trash confirmation, with a warning section that names each item needing administrator rights; there is no second sheet (chosen 2026-12-16).
+- Keep the native button's size and “Admin Mode” label stable. The warning icon and orange background show that it is active without adding “On” to the label.
+- Use one scrolling area for the Trash confirmation and explain recovery separately for regular and administrator moves. Keep the risk totals, names, warnings, cancellation and caution acknowledgement.
 - Time Machine changes keep their own password sheet and `sudo` call in admin mode (chosen 2026-12-16).
 - A scan started in admin mode reads the locations the owner cannot read by itself; there is no Read as Administrator action (chosen 2026-12-16).
 - `needsAdmin` follows what the system asks of a move (R8): a folder needs write permission on itself, and a sticky folder lets only the owner of the item or of the folder move it. This closes the known gap that `needsAdmin` reads only the parent folder, which the architect sync removes (chosen 2026-12-16; the sticky case follows from it).
@@ -158,6 +162,8 @@ Depends on: `mvp/01`, `mvp/03`, `mvp/04`
 - `Tests/HDJanitorCoreTests/ScanModelTests.swift`
   - [x] R2: `adminFindingIsCheckableOnlyInAdminMode`
   - [x] R2: `confirmedAdminFindingMovesInAdminMode`
+  - [x] R2: `confirmationNamesWhatMovesByRisk`
+  - [x] R2: `cautionItemsNeedASecondYes`
 - `Tests/HDJanitorCoreTests/TrashMoverTests.swift`
   - [x] R2: `adminMoveGoesToTheOwnersTrashWithoutOverwriting`
   - [x] R3: `movingAsAdministratorKeepsEveryStep`
@@ -168,6 +174,7 @@ Depends on: `mvp/01`, `mvp/03`, `mvp/04`
 - `Tests/HDJanitorCoreTests/ProtectedLocationsTests.swift`
   - [x] R7: `systemSupportFoldersAreNeverListed`
 - [x] The architecture reference states the reversed and widened rules before any code that relies on them, is synced with the architect skill, and records the helper swap risk under Known gaps.
-- [ ] By hand, with the app from `scripts/bundle.sh`: the Admin Mode button opens the warning sheet, one password turns admin mode on, the button then shows the warning icon on a highlighted background, and Leave Admin Mode turns it off.
-- [ ] By hand, with the app from `scripts/bundle.sh`: in admin mode, after the Trash confirmation, an item the regular account cannot move is in the owner's Trash, visible in Finder, and dragging it out of the Trash restores it. A cancelled confirmation moves nothing.
-- [ ] By hand, with the app from `scripts/bundle.sh`: a location a standard scan noted as `Permission denied` is read by a scan in admin mode, and its findings are listed.
+- [x] By hand, with the app from `scripts/bundle.sh`, check that the Admin Mode button opens the warning sheet and one password turns admin mode on. In both sections, the button keeps the “Admin Mode” label, width, height and native hover and press feedback when entering and leaving admin mode. While active it shows a warning icon on an orange background without hovering in light and dark appearances. Leave Admin Mode turns it off.
+- [x] By hand, with the app from `scripts/bundle.sh`, open long review and caution selections with and without administrator items. There is at most one scrollbar, all names and warnings are reachable, the recovery instructions distinguish the two kinds of moves, and Move to Trash stays disabled until the caution checkbox is checked. Cancel without moving anything.
+- [x] By hand, with the app from `scripts/bundle.sh`: in admin mode, after the Trash confirmation, an item the regular account cannot move is in the owner's Trash, visible in Finder, and dragging it out of the Trash restores it. A cancelled confirmation moves nothing.
+- [x] By hand, with the app from `scripts/bundle.sh`: a location a standard scan noted as `Permission denied` is read by a scan in admin mode, and its findings are listed.

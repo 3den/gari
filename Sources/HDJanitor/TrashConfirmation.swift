@@ -8,8 +8,8 @@ struct TrashConfirmation: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(pending.title)
-                .font(.headline)
-            Text("Each item is checked again first. One that changed since the scan, or that is in use, stays where it is. Put Back in Finder returns what moved.")
+                .font(.title3.bold())
+            Text("HD Janitor skips items in use or changed since the scan.")
                 .foregroundStyle(.secondary)
 
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
@@ -24,27 +24,33 @@ struct TrashConfirmation: View {
                 }
             }
 
-            if !pending.review.isEmpty {
-                Text("Review: unique to this Mac")
-                    .font(.subheadline.bold())
-                PathList(lines: pending.review)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    if !pending.needsAdmin.isEmpty {
+                        Label("Moving items as administrator can stop apps from working for everyone on this Mac.",
+                              systemImage: "exclamationmark.triangle")
+                        Text("To restore those items, drag them out of the Trash and enter your password when asked. For other items, use Put Back in Finder.")
+                    } else {
+                        Text("To restore an item, select it in the Trash and choose File › Put Back.")
+                    }
+                    if pending.hasLaunchItem {
+                        Label("A launch item may keep running until you log out or restart.",
+                              systemImage: "info.circle")
+                    }
+                    PathList(title: "Needs administrator rights", lines: pending.needsAdmin)
+                    PathList(title: "Caution items may still be needed", lines: pending.caution)
+                    PathList(title: "Review items unique to this Mac", lines: pending.review)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
             }
+            .frame(maxHeight: 320)
+            .background(.background, in: .rect(cornerRadius: 8))
+
             if !pending.caution.isEmpty {
-                Toggle("Also move these caution items. Removing them could break software, or the finding is uncertain.",
+                Toggle("I understand that moving the caution items could break apps.",
                        isOn: $model.acknowledgesCaution)
                     .toggleStyle(.checkbox)
-                PathList(lines: pending.caution)
-            }
-            if !pending.needsAdmin.isEmpty {
-                Label("Needs administrator rights", systemImage: "exclamationmark.triangle")
-                    .font(.subheadline.bold())
-                Text("These move as administrator into your Trash, with no Put Back. Removing them can stop software working for every account on this Mac. To restore one, drag it out of the Trash, which asks for your password.")
-                    .foregroundStyle(.secondary)
-                PathList(lines: pending.needsAdmin)
-            }
-            if pending.hasLaunchItem {
-                Label("Moving a launch item's file does not stop a job that is already loaded. It keeps running until the next logout or restart.",
-                      systemImage: "info.circle")
             }
 
             HStack {
