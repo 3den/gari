@@ -1,0 +1,44 @@
+{
+  "configurations": [
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "name": "Debug Gari",
+      "target": "Gari",
+      "configuration": "debug",
+      "preLaunchTask": "swift: Build Debug Gari"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "name": "Release Gari",
+      "target": "Gari",
+      "configuration": "release",
+      "preLaunchTask": "swift: Build Release Gari"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "name": "Debug GariHelper",
+      "target": "GariHelper",
+      "configuration": "debug",
+      "preLaunchTask": "swift: Build Debug GariHelper"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "name": "Release GariHelper",
+      "target": "GariHelper",
+      "configuration": "release",
+      "preLaunchTask": "swift: Build Release GariHelper"
+    }
+  ]
+}
