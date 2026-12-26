@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "HDJanitor",
+    name: "Gari",
     platforms: [.macOS(.v14)],
     targets: [
-        .target(name: "HDJanitorCore"),
-        .executableTarget(name: "HDJanitor", dependencies: ["HDJanitorCore"]),
-        .executableTarget(name: "HDJanitorHelper", dependencies: ["HDJanitorCore"]),
-        .testTarget(name: "HDJanitorCoreTests", dependencies: ["HDJanitorCore", "HDJanitor"]),
+        .target(name: "GariCore"),
+        .executableTarget(name: "Gari", dependencies: ["GariCore"]),
+        .executableTarget(name: "GariHelper", dependencies: ["GariCore"]),
+        .testTarget(name: "GariCoreTests", dependencies: ["GariCore", "Gari"]),
     ]
 )

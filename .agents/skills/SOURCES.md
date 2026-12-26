@@ -2,18 +2,18 @@
 
 ## Project-owned skills
 
-[3den/skills](https://github.com/3den/skills) on `master` owns `architect/` and `prompter/`. HD Janitor checks out that repository as a Git submodule at `.agents/shared-skills`. `.agents/skills/architect` and `.agents/skills/prompter` are symlinks into it. The repository is private, so cloning it needs Git credentials.
+[3den/skills](https://github.com/3den/skills) on `master` owns `architect/` and `prompter/`. Gari checks out that repository as a Git submodule at `.agents/shared-skills`. `.agents/skills/architect` and `.agents/skills/prompter` are symlinks into it. The repository is private, so cloning it needs Git credentials.
 
 A fresh clone needs the submodule too: clone with `git clone --recurse-submodules`, or run `git submodule update --init` afterwards.
 
-To pull upstream changes, update the submodule, then commit the new pointer in HD Janitor:
+To pull upstream changes, update the submodule, then commit the new pointer in Gari:
 
 ```sh
 git submodule update --remote .agents/shared-skills
 git add .agents/shared-skills
 ```
 
-To publish an edit, commit and push it inside the submodule on `master`, then commit the new pointer in HD Janitor:
+To publish an edit, commit and push it inside the submodule on `master`, then commit the new pointer in Gari:
 
 ```sh
 cd .agents/shared-skills

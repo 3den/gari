@@ -1,11 +1,11 @@
-# HD Janitor: Architecture
+# Gari: Architecture
 
-HD Janitor is a native macOS app that helps the owner of a Mac reclaim disk space. It scans a scope the owner chooses and lists caches, unused items, leftovers of uninstalled software, duplicates, and possible malware, largest first. It moves the findings the owner checks to the Trash, each one verified first, and it shows, adds, and removes Time Machine exclusions. In admin mode, entered with one password, it also reads and moves what the owner's account cannot. Two command-line reference scripts hold the behavior the app ports.
+Gari is a native macOS app that helps the owner of a Mac reclaim disk space. It scans a scope the owner chooses and lists caches, unused items, leftovers of uninstalled software, duplicates, and possible malware, largest first. It moves the findings the owner checks to the Trash, each one verified first, and it shows, adds, and removes Time Machine exclusions. In admin mode, entered with one password, it also reads and moves what the owner's account cannot. Two command-line reference scripts hold the behavior the app ports.
 
 ## Glossary
 
 **Owner**:
-The person whose regular macOS account runs HD Janitor and who decides what it changes.
+The person whose regular macOS account runs Gari and who decides what it changes.
 
 **Scope**:
 The part of the startup disk a scan covers: a quick check of known junk locations, the home folder, the entire disk, or folders the **owner** picks.
@@ -137,18 +137,18 @@ The two command-line scripts in `reference/` whose rules the app ports: a Python
 | --- | --- |
 | `swift build` | Build the core library and the app |
 | `scripts/test.sh` | Run the tests, passing extra arguments to `swift test`, such as `--filter CacheDetectorTests` |
-| `scripts/bundle.sh` | Build the release app and its helper into `build/HD Janitor.app` with the identifier `work.cleah.HDJanitor`, sealed with an ad hoc signature |
-| `HDJANITOR_REAL_SCAN=quick scripts/test.sh --filter RealScanTests` | Scan the real disk with `quick`, `home`, `disk`, or a folder's path, print the largest findings, and check that nothing is listed twice, with `HDJANITOR_DAYS=N` for the cutoff |
-| `HDJANITOR_IN_USE=1 HDJANITOR_REAL_SCAN=quick scripts/test.sh --filter RealScanTests` | Also print the findings that the scan leaves off the list as in use |
-| `HDJANITOR_ORPHANS=1 HDJANITOR_REAL_SCAN=disk scripts/test.sh --filter RealScanTests` | Review listed and running orphan jobs with their paths, associated IDs, programs and reasons, without changing them |
-| `HDJANITOR_TIME_MACHINE=1 scripts/test.sh --filter RealScanTests` | Check that the app and the reference script read the same Time Machine statuses, and print the suggestions, changing nothing |
-| `HDJANITOR_BENCH=~ scripts/test.sh --filter RealScanTests` | Time the walk of a folder against a serial walk and `du -skx` |
-| `reference/hd-janitor.py` | Scan, print the report, then prompt for a selection to move to the Trash |
-| `reference/hd-janitor.py --check` | Print the report and exit, as a piped run also does |
-| `reference/hd-janitor.py --days N` | Set the cutoff in days, 200 by default |
-| `reference/hd-janitor.py --projects DIR` | Scan this project root instead of the defaults, repeatable |
-| `reference/hd-janitor.py --details` | Expand groups and review entries into individual files |
-| `reference/hd-janitor.py --skip-personal` | Omit the personal-folder inventory |
+| `scripts/bundle.sh` | Build the release app and its helper into `build/Gari.app` with the identifier `work.cleah.Gari`, sealed with an ad hoc signature |
+| `GARI_REAL_SCAN=quick scripts/test.sh --filter RealScanTests` | Scan the real disk with `quick`, `home`, `disk`, or a folder's path, print the largest findings, and check that nothing is listed twice, with `GARI_DAYS=N` for the cutoff |
+| `GARI_IN_USE=1 GARI_REAL_SCAN=quick scripts/test.sh --filter RealScanTests` | Also print the findings that the scan leaves off the list as in use |
+| `GARI_ORPHANS=1 GARI_REAL_SCAN=disk scripts/test.sh --filter RealScanTests` | Review listed and running orphan jobs with their paths, associated IDs, programs and reasons, without changing them |
+| `GARI_TIME_MACHINE=1 scripts/test.sh --filter RealScanTests` | Check that the app and the reference script read the same Time Machine statuses, and print the suggestions, changing nothing |
+| `GARI_BENCH=~ scripts/test.sh --filter RealScanTests` | Time the walk of a folder against a serial walk and `du -skx` |
+| `reference/gari.py` | Scan, print the report, then prompt for a selection to move to the Trash |
+| `reference/gari.py --check` | Print the report and exit, as a piped run also does |
+| `reference/gari.py --days N` | Set the cutoff in days, 200 by default |
+| `reference/gari.py --projects DIR` | Scan this project root instead of the defaults, repeatable |
+| `reference/gari.py --details` | Expand groups and review entries into individual files |
+| `reference/gari.py --skip-personal` | Omit the personal-folder inventory |
 | `reference/exclude-time-machine-cache.sh` | Exclude every listed folder that Time Machine still includes |
 | `reference/exclude-time-machine-cache.sh --check` | Report each folder's status without changing anything |
 
@@ -161,16 +161,16 @@ Check anything that depends on Full Disk Access with the app from `scripts/bundl
 | Component | Owns | Artifacts |
 | --- | --- | --- |
 | Package | The four targets and the toolchain | [Package.swift](../../Package.swift) |
-| Finding contract | The types that detectors, the window, and the planned features share | [Finding.swift](../../Sources/HDJanitorCore/Finding.swift), [ScanOptions.swift](../../Sources/HDJanitorCore/ScanOptions.swift), [DisplayPath.swift](../../Sources/HDJanitorCore/DisplayPath.swift) |
-| Scan engine | Validating and running a scan, its events, and the folder walk | [DiskScanner.swift](../../Sources/HDJanitorCore/DiskScanner.swift), [FileWalker.swift](../../Sources/HDJanitorCore/FileWalker.swift), [FileReader.swift](../../Sources/HDJanitorCore/FileReader.swift), [ProtectedLocations.swift](../../Sources/HDJanitorCore/ProtectedLocations.swift) |
-| Detectors | Finding each category of junk from fixed location tables | [CacheDetector.swift](../../Sources/HDJanitorCore/CacheDetector.swift), [UnusedItemDetector.swift](../../Sources/HDJanitorCore/UnusedItemDetector.swift), [UnusedAppDetector.swift](../../Sources/HDJanitorCore/UnusedAppDetector.swift), [LeftoverDetector.swift](../../Sources/HDJanitorCore/LeftoverDetector.swift), [DuplicateDetector.swift](../../Sources/HDJanitorCore/DuplicateDetector.swift), [MalwareDetector.swift](../../Sources/HDJanitorCore/MalwareDetector.swift), [JunkLocations.swift](../../Sources/HDJanitorCore/JunkLocations.swift), [InstalledApps.swift](../../Sources/HDJanitorCore/InstalledApps.swift), [LaunchItem.swift](../../Sources/HDJanitorCore/LaunchItem.swift) |
-| In use | What other processes have open or run, and what launch items name | [OpenFiles.swift](../../Sources/HDJanitorCore/OpenFiles.swift) |
-| Trash move | Verifying and moving confirmed items, one result per item | [TrashMover.swift](../../Sources/HDJanitorCore/TrashMover.swift), [Trash.swift](../../Sources/HDJanitorCore/Trash.swift) |
-| Admin helper | Starting the helper through `sudo`, its requests, and what it does as root | [HelperProcess.swift](../../Sources/HDJanitorCore/HelperProcess.swift), [Helper.swift](../../Sources/HDJanitorCore/Helper.swift), [Sources/HDJanitorHelper/](../../Sources/HDJanitorHelper/) |
-| Time Machine | The exclude list, suggestions, statuses, sizes, and changes | [TimeMachine.swift](../../Sources/HDJanitorCore/TimeMachine.swift), [TmutilRunner.swift](../../Sources/HDJanitorCore/TmutilRunner.swift) |
-| App window | The SwiftUI window with its Findings and Time Machine sections, menus, and admin mode | [Sources/HDJanitor/](../../Sources/HDJanitor/), [ScanModel.swift](../../Sources/HDJanitor/ScanModel.swift), [TimeMachineModel.swift](../../Sources/HDJanitor/TimeMachineModel.swift) |
-| Tests | Tests of the core library and both models, on fixture trees with stand-ins | [Tests/HDJanitorCoreTests/](../../Tests/HDJanitorCoreTests/), [Fixture.swift](../../Tests/HDJanitorCoreTests/Fixture.swift), [FakeTrash.swift](../../Tests/HDJanitorCoreTests/FakeTrash.swift), [FakeTmutil.swift](../../Tests/HDJanitorCoreTests/FakeTmutil.swift), [FakeHelper.swift](../../Tests/HDJanitorCoreTests/FakeHelper.swift), [RealScanTests.swift](../../Tests/HDJanitorCoreTests/RealScanTests.swift), [scripts/test.sh](../../scripts/test.sh) |
-| Reference scripts | The behavior reference for scanning, moving to the Trash, and excluding from Time Machine | [hd-janitor.py](../../reference/hd-janitor.py), [exclude-time-machine-cache.sh](../../reference/exclude-time-machine-cache.sh) |
+| Finding contract | The types that detectors, the window, and the planned features share | [Finding.swift](../../Sources/GariCore/Finding.swift), [ScanOptions.swift](../../Sources/GariCore/ScanOptions.swift), [DisplayPath.swift](../../Sources/GariCore/DisplayPath.swift) |
+| Scan engine | Validating and running a scan, its events, and the folder walk | [DiskScanner.swift](../../Sources/GariCore/DiskScanner.swift), [FileWalker.swift](../../Sources/GariCore/FileWalker.swift), [FileReader.swift](../../Sources/GariCore/FileReader.swift), [ProtectedLocations.swift](../../Sources/GariCore/ProtectedLocations.swift) |
+| Detectors | Finding each category of junk from fixed location tables | [CacheDetector.swift](../../Sources/GariCore/CacheDetector.swift), [UnusedItemDetector.swift](../../Sources/GariCore/UnusedItemDetector.swift), [UnusedAppDetector.swift](../../Sources/GariCore/UnusedAppDetector.swift), [LeftoverDetector.swift](../../Sources/GariCore/LeftoverDetector.swift), [DuplicateDetector.swift](../../Sources/GariCore/DuplicateDetector.swift), [MalwareDetector.swift](../../Sources/GariCore/MalwareDetector.swift), [JunkLocations.swift](../../Sources/GariCore/JunkLocations.swift), [InstalledApps.swift](../../Sources/GariCore/InstalledApps.swift), [LaunchItem.swift](../../Sources/GariCore/LaunchItem.swift) |
+| In use | What other processes have open or run, and what launch items name | [OpenFiles.swift](../../Sources/GariCore/OpenFiles.swift) |
+| Trash move | Verifying and moving confirmed items, one result per item | [TrashMover.swift](../../Sources/GariCore/TrashMover.swift), [Trash.swift](../../Sources/GariCore/Trash.swift) |
+| Admin helper | Starting the helper through `sudo`, its requests, and what it does as root | [HelperProcess.swift](../../Sources/GariCore/HelperProcess.swift), [Helper.swift](../../Sources/GariCore/Helper.swift), [Sources/GariHelper/](../../Sources/GariHelper/) |
+| Time Machine | The exclude list, suggestions, statuses, sizes, and changes | [TimeMachine.swift](../../Sources/GariCore/TimeMachine.swift), [TmutilRunner.swift](../../Sources/GariCore/TmutilRunner.swift) |
+| App window | The SwiftUI window with its Findings and Time Machine sections, menus, and admin mode | [Sources/Gari/](../../Sources/Gari/), [ScanModel.swift](../../Sources/Gari/ScanModel.swift), [TimeMachineModel.swift](../../Sources/Gari/TimeMachineModel.swift) |
+| Tests | Tests of the core library and both models, on fixture trees with stand-ins | [Tests/GariCoreTests/](../../Tests/GariCoreTests/), [Fixture.swift](../../Tests/GariCoreTests/Fixture.swift), [FakeTrash.swift](../../Tests/GariCoreTests/FakeTrash.swift), [FakeTmutil.swift](../../Tests/GariCoreTests/FakeTmutil.swift), [FakeHelper.swift](../../Tests/GariCoreTests/FakeHelper.swift), [RealScanTests.swift](../../Tests/GariCoreTests/RealScanTests.swift), [scripts/test.sh](../../scripts/test.sh) |
+| Reference scripts | The behavior reference for scanning, moving to the Trash, and excluding from Time Machine | [gari.py](../../reference/gari.py), [exclude-time-machine-cache.sh](../../reference/exclude-time-machine-cache.sh) |
 | Prompts and skills | Planned work as executable prompts, and the agent skills | [docs/prompts/](../prompts/README.md), [.agents/skills/](../../.agents/skills/), [AGENTS.md](../../AGENTS.md#skills) |
 
 ### Interactions
@@ -179,7 +179,7 @@ Check anything that depends on Full Disk Access with the app from `scripts/bundl
 - A detector reports findings and scan notes through `ScanContext`, and a new detector conforms to `Detector` and joins the default list in `DiskScanner.init`.
 - A detector that could list another's files waits for it with `ScanContext.items(reportedBy:)`, so a file's bytes count toward at most one finding, with [one exception](#known-gaps).
 - Caches and unused items wait for leftovers and unused apps, duplicates wait for the other five, and two detectors never wait for each other.
-- Every detector walks through `walk` under `WalkRules` and shares one `HardLinks` set, and only [FileReader.swift](../../Sources/HDJanitorCore/FileReader.swift) reads file contents, including local static code signature checks with Security.
+- Every detector walks through `walk` under `WalkRules` and shares one `HardLinks` set, and only [FileReader.swift](../../Sources/GariCore/FileReader.swift) reads file contents, including local static code signature checks with Security.
 - `DiskScanner.scan` reads one open-file snapshot and the launch references before the detectors start, and `ScanContext.report` uses them to leave findings in use off the list.
 - `ScanModel` passes the confirmed findings to `TrashMover.move`, gets one `MoveResult` per item, and shrinks each row with `Finding.without`.
 - `TrashMover` checks each item against `ProtectedLocations`, its scan-time `Fingerprint`, and a fresh `OpenFiles` snapshot before it calls `Trash.move`, or the helper's move for an item of a needs-admin finding.
@@ -194,7 +194,7 @@ Check anything that depends on Full Disk Access with the app from `scripts/bundl
 #### Product
 
 - **Native macOS app in SwiftUI, built with SwiftPM alone**: the app is a SwiftPM package for the Swift 6.2 Command Line Tools, targeting macOS 14 with no third-party dependencies, because the development machine has no Xcode.
-- **The core library imports no SwiftUI or AppKit**: `HDJanitorCore` holds the scan, exclusion, and Trash logic, so tests cover it without the window.
+- **The core library imports no SwiftUI or AppKit**: `GariCore` holds the scan, exclusion, and Trash logic, so tests cover it without the window.
 - **The scripts are a behavior reference**: the app ports their rules and never calls them.
 - **Better safe than sorry.** When ownership or use is uncertain, leave personal items and anything that may still be needed off the list.
 - **Deleting moves to the Trash**: the app has no permanent delete, so the owner can recover anything it removed.
@@ -207,12 +207,12 @@ Check anything that depends on Full Disk Access with the app from `scripts/bundl
 
 - **The owner chooses what a scan covers**: a scope and the number of days that sets the cutoff, so a scan can be a quick check of known junk or a full audit.
 - **The scan stays on the startup disk and out of the operating system**: it never enters another volume, `/System`, or a location under System Integrity Protection, which also keeps `/System/Volumes/Data` from counting `/Users` twice.
-- **Protected locations are never entered, or reported only by their contents**: the tables in [ProtectedLocations.swift](../../Sources/HDJanitorCore/ProtectedLocations.swift) keep system folders out, keep a finding from ever taking a whole root such as the home folder or `/Applications`, and list nothing inside a system-support folder under `/Library`, whose removal may break macOS.
+- **Protected locations are never entered, or reported only by their contents**: the tables in [ProtectedLocations.swift](../../Sources/GariCore/ProtectedLocations.swift) keep system folders out, keep a finding from ever taking a whole root such as the home folder or `/Applications`, and list nothing inside a system-support folder under `/Library`, whose removal may break macOS.
 - **Another user's home is entered only in admin mode, and only for its cache and log locations**: `Library/Caches`, `Library/Logs`, `.cache`, and the tool caches of the cache table are read and listed there, so no personal file or backup of another account is ever listed.
 
 #### Detectors
 
-- **Detectors read their locations from tables**: adding a location is one row in [JunkLocations.swift](../../Sources/HDJanitorCore/JunkLocations.swift), so coverage grows without new detector code.
+- **Detectors read their locations from tables**: adding a location is one row in [JunkLocations.swift](../../Sources/GariCore/JunkLocations.swift), so coverage grows without new detector code.
 - **Size is the space allocated on disk**, with a hard-linked file counted once per scan, so totals agree with `du`.
 - **The walk reads folders with `getattrlistbulk` and walks subfolders concurrently**, because on a 256 GB home folder it took 18 seconds against 53 for a serial walk and 48 for `du -skx`.
 - **Activity comes from metadata alone**: an item's activity is the later of its access and modification times, and `readFile` leaves access times unchanged, so a scan never makes junk look used.
@@ -297,7 +297,7 @@ The reference scripts and every implementation keep these rules:
 
 ## Known gaps
 
-- **The script reports logical sizes.** `hd-janitor.py` sums `st_size` (`tree_info`, `Item.bytes`), so APFS clones and sparse files overstate the space a removal frees, and compressed files misstate it. Start at `tree_info`. The app reports allocated size.
+- **The script reports logical sizes.** `gari.py` sums `st_size` (`tree_info`, `Item.bytes`), so APFS clones and sparse files overstate the space a removal frees, and compressed files misstate it. Start at `tree_info`. The app reports allocated size.
 - **The app counts an APFS clone in full.** A finding's size matches `du`, so removing a file that shares its blocks with a clone frees less than the size shown. Duplicates are the most affected, because a copy made in Finder is a clone. Start at `walk` in `FileWalker.swift` and `report` in `DuplicateDetector.swift`.
 - **A possible-malware file in a tool cache counts twice.** It is a `malware` finding and also lies inside that cache's finding, so moving the cache moves it too, which the move reports as moved with the cache. Start at `MalwareDetector.scan`.
 - **A finding that held a moved item cannot move until the next scan.** Moving a possible-malware file on its own changes the cache around it, so the cache then fails the fingerprint step as changed. Start at `TrashMover.move`.

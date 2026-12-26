@@ -1,6 +1,6 @@
-# HD Janitor
+# Gari
 
-HD Janitor is a macOS disk-cleanup app. Start every task at the [architecture map](docs/architecture/project.md#documentation-map) before inspecting or editing implementation, and follow it to the section that owns the behavior you are changing.
+Gari is a macOS disk-cleanup app. Start every task at the [architecture map](docs/architecture/project.md#documentation-map) before inspecting or editing implementation, and follow it to the section that owns the behavior you are changing.
 
 ## Replies
 

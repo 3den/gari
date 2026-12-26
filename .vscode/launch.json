@@ -4,41 +4,41 @@
       "type": "swift",
       "request": "launch",
       "args": [],
-      "cwd": "${workspaceFolder:hdjanitor}",
-      "name": "Debug HDJanitor",
-      "target": "HDJanitor",
+      "cwd": "${workspaceFolder}",
+      "name": "Debug Gari",
+      "target": "Gari",
       "configuration": "debug",
-      "preLaunchTask": "swift: Build Debug HDJanitor"
+      "preLaunchTask": "swift: Build Debug Gari"
     },
     {
       "type": "swift",
       "request": "launch",
       "args": [],
-      "cwd": "${workspaceFolder:hdjanitor}",
-      "name": "Release HDJanitor",
-      "target": "HDJanitor",
+      "cwd": "${workspaceFolder}",
+      "name": "Release Gari",
+      "target": "Gari",
       "configuration": "release",
-      "preLaunchTask": "swift: Build Release HDJanitor"
+      "preLaunchTask": "swift: Build Release Gari"
     },
     {
       "type": "swift",
       "request": "launch",
       "args": [],
-      "cwd": "${workspaceFolder:hdjanitor}",
-      "name": "Debug HDJanitorHelper",
-      "target": "HDJanitorHelper",
+      "cwd": "${workspaceFolder}",
+      "name": "Debug GariHelper",
+      "target": "GariHelper",
       "configuration": "debug",
-      "preLaunchTask": "swift: Build Debug HDJanitorHelper"
+      "preLaunchTask": "swift: Build Debug GariHelper"
     },
     {
       "type": "swift",
       "request": "launch",
       "args": [],
-      "cwd": "${workspaceFolder:hdjanitor}",
-      "name": "Release HDJanitorHelper",
-      "target": "HDJanitorHelper",
+      "cwd": "${workspaceFolder}",
+      "name": "Release GariHelper",
+      "target": "GariHelper",
       "configuration": "release",
-      "preLaunchTask": "swift: Build Release HDJanitorHelper"
+      "preLaunchTask": "swift: Build Release GariHelper"
     }
   ]
 }
