@@ -1,7 +1,8 @@
 import Darwin
 import Foundation
+import Security
 
-// The only code that reads file contents. Scanned content is data: it is parsed or hashed, never run or unpacked.
+// The only code that reads file contents. Scanned content is data: it is parsed, checked for a signature, or hashed, never run or unpacked.
 
 /// Opens a regular file and hands it to `body`. The read never follows a link anywhere in the path, never downloads a
 /// cloud placeholder, and leaves the access time alone, which the unused rule depends on.
@@ -84,4 +85,44 @@ func readPropertyList(_ path: String, limit: Int, helper: (any AdminHelper)? = n
         data = bytes
     }
     return data.flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) } as? [String: Any]
+}
+
+enum CodeSigner {
+    case unknown, unsigned, signed(String, apple: Bool)
+
+    var description: String {
+        switch self {
+        case .unknown: "signer unknown"
+        case .unsigned: "not signed"
+        case .signed(let name, _): "signed by " + name
+        }
+    }
+
+    var allowsRemoval: Bool {
+        switch self {
+        case .unsigned, .signed(_, apple: false): true
+        default: false
+        }
+    }
+}
+
+/// Check the signature locally without running the program. Only a definite unsigned result counts as unsigned.
+func codeSigner(of path: String, device: Int32) -> CodeSigner {
+    guard path.hasPrefix("/"), !path.utf8.contains(0) else { return .unknown }
+    return readFile(path) { _, info -> CodeSigner? in
+        guard info.st_dev == device else { return nil }
+        var code: SecStaticCode?
+        var apple: SecRequirement?
+        let flags: SecCSFlags = [.noNetworkAccess, SecCSFlags(rawValue: kSecCSDoNotValidateResources)]
+        guard SecStaticCodeCreateWithPath(URL(filePath: path) as CFURL, [], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString("anchor apple" as CFString, [], &apple) == errSecSuccess, let apple else { return nil }
+        let status = SecStaticCodeCheckValidity(code, flags, apple)
+        if status == errSecCSUnsigned { return .unsigned }
+        var signature: CFDictionary?
+        guard status == errSecSuccess || status == errSecCSReqFailed,
+              SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &signature) == errSecSuccess,
+              let certificates = (signature as? [String: Any])?[kSecCodeInfoCertificates as String] as? [SecCertificate],
+              let leaf = certificates.first, let name = SecCertificateCopySubjectSummary(leaf) else { return nil }
+        return .signed(name as String, apple: status == errSecSuccess)
+    } ?? .unknown
 }

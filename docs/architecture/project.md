@@ -51,7 +51,7 @@ A folder that a tool or macOS rebuilds on demand, at a location of the cache loc
 Code: `CacheLocation`
 
 **Leftover**:
-Data that an app no longer installed left in the app-data folders under its bundle ID, or a **launch item** whose program is gone.
+Data left in app-data folders by an uninstalled app, or a **launch item** whose program is gone or whose job is stopped and has no installed app matching its associated bundle IDs.
 Code: `FindingCategory.leftover`
 
 **Unused app**:
@@ -140,6 +140,7 @@ The two command-line scripts in `reference/` whose rules the app ports: a Python
 | `scripts/bundle.sh` | Build the release app and its helper into `build/HD Janitor.app` with the identifier `work.cleah.HDJanitor`, sealed with an ad hoc signature |
 | `HDJANITOR_REAL_SCAN=quick scripts/test.sh --filter RealScanTests` | Scan the real disk with `quick`, `home`, `disk`, or a folder's path, print the largest findings, and check that nothing is listed twice, with `HDJANITOR_DAYS=N` for the cutoff |
 | `HDJANITOR_IN_USE=1 HDJANITOR_REAL_SCAN=quick scripts/test.sh --filter RealScanTests` | Also print the findings that the scan leaves off the list as in use |
+| `HDJANITOR_ORPHANS=1 HDJANITOR_REAL_SCAN=disk scripts/test.sh --filter RealScanTests` | Review listed and running orphan jobs with their paths, associated IDs, programs and reasons, without changing them |
 | `HDJANITOR_TIME_MACHINE=1 scripts/test.sh --filter RealScanTests` | Check that the app and the reference script read the same Time Machine statuses, and print the suggestions, changing nothing |
 | `HDJANITOR_BENCH=~ scripts/test.sh --filter RealScanTests` | Time the walk of a folder against a serial walk and `du -skx` |
 | `reference/hd-janitor.py` | Scan, print the report, then prompt for a selection to move to the Trash |
@@ -178,7 +179,7 @@ Check anything that depends on Full Disk Access with the app from `scripts/bundl
 - A detector reports findings and scan notes through `ScanContext`, and a new detector conforms to `Detector` and joins the default list in `DiskScanner.init`.
 - A detector that could list another's files waits for it with `ScanContext.items(reportedBy:)`, so a file's bytes count toward at most one finding, with [one exception](#known-gaps).
 - Caches and unused items wait for leftovers and unused apps, duplicates wait for the other five, and two detectors never wait for each other.
-- Every detector walks through `walk` under `WalkRules` and shares one `HardLinks` set, and only [FileReader.swift](../../Sources/HDJanitorCore/FileReader.swift) reads file contents.
+- Every detector walks through `walk` under `WalkRules` and shares one `HardLinks` set, and only [FileReader.swift](../../Sources/HDJanitorCore/FileReader.swift) reads file contents, including local static code signature checks with Security.
 - `DiskScanner.scan` reads one open-file snapshot and the launch references before the detectors start, and `ScanContext.report` uses them to leave findings in use off the list.
 - `ScanModel` passes the confirmed findings to `TrashMover.move`, gets one `MoveResult` per item, and shrinks each row with `Finding.without`.
 - `TrashMover` checks each item against `ProtectedLocations`, its scan-time `Fingerprint`, and a fresh `OpenFiles` snapshot before it calls `Trash.move`, or the helper's move for an item of a needs-admin finding.
@@ -195,6 +196,7 @@ Check anything that depends on Full Disk Access with the app from `scripts/bundl
 - **Native macOS app in SwiftUI, built with SwiftPM alone**: the app is a SwiftPM package for the Swift 6.2 Command Line Tools, targeting macOS 14 with no third-party dependencies, because the development machine has no Xcode.
 - **The core library imports no SwiftUI or AppKit**: `HDJanitorCore` holds the scan, exclusion, and Trash logic, so tests cover it without the window.
 - **The scripts are a behavior reference**: the app ports their rules and never calls them.
+- **Better safe than sorry.** When ownership or use is uncertain, leave personal items and anything that may still be needed off the list.
 - **Deleting moves to the Trash**: the app has no permanent delete, so the owner can recover anything it removed.
 - **Every finding the owner can move is selectable**: nothing is selected in advance, and caution findings need a second confirmation, so the owner makes every choice and the riskiest take two steps.
 - **A finding that needs administrator rights moves only in admin mode**: it is listed with a lock, it can be checked only in admin mode, and it then moves through the helper, so standard mode never needs elevation.
@@ -217,6 +219,9 @@ Check anything that depends on Full Disk Access with the app from `scripts/bundl
 - **An incomplete read is never unused**: a folder or a leftover ID is reported only when everything in it was read and nothing was skipped, so an unreadable corner never makes something in use look unused.
 - **App data is matched by bundle ID**: an entry belongs to the installed app whose ID it equals or starts with, and when no app can be identified no leftover is reported, so a failed lookup never lists every app's data.
 - **An unused app goes to the Trash with its leftovers**: the app takes along its bundle-ID entries in the app-data folders that have gone unused as long as it has, and the launch items that name it, so removing an app does not strand its data.
+- **Only associated bundle IDs identify an orphan launch item.** Any Apple ID or installed match by ID, vendor prefix or vendor name in the installed ID rules it out. The scan checks the Applications folders and Spotlight and requires at least one known app.
+- **A stopped orphan is a caution leftover.** The absence of a matching app is the only evidence. A single associated ID can take its fully read, unused app data, including a helper it names. Multiple IDs keep the data and program in place.
+- **Outside app data, only an unused executable in `/usr/local/libexec` can join an orphan.** Apple-signed programs and programs whose signing status cannot be checked stay in place.
 - **The kept copy is the one the owner most likely organized**: it is the copy outside Downloads, then the earliest created, then the one with the shortest path.
 - **Possible malware is reported at caution with every reason worded as a possible indicator**, because the detector cannot tell malice from an unusual setup.
 - **Needs admin follows what a move asks of the system**: a finding needs admin when the owner cannot write an item's folder, cannot write an item that is a folder, or the folder is sticky and the owner owns neither it nor the item.
@@ -225,7 +230,8 @@ Check anything that depends on Full Disk Access with the app from `scripts/bundl
 
 - **Something in use is not listed, unless it is possible malware**: in use covers open files, running programs, and what a launch item names, unless that launch item goes in the same finding, because removing what runs could break software.
 - **Possible malware in use is listed and stays in place when moved**, so the owner sees it while the Trash move still refuses to touch what runs.
-- **Without an open-file snapshot, the scan lists everything with one scan note that says so, and the Trash move moves nothing**, because listing is harmless and moving is not.
+- **A running orphan is listed only as possible malware**, because its program may still be needed.
+- **Without an open-file snapshot, no job qualifies as a stopped orphan.** The scan lists other findings with a scan note and the Trash move moves nothing.
 - **In admin mode the helper takes the open-file snapshot as root**, so the scan and the move also see the files that root and other accounts hold open.
 
 #### Trash move
@@ -270,6 +276,7 @@ Rules that hold for the batch:
 - **The window has one Findings section and one Time Machine section**, chosen in the sidebar, and it reopens on the last section and the last scan choices.
 - **The Trash confirmation names the review and caution findings in one scrolling area and moves only what it showed**, so nothing checked after it opened goes along.
 - **The Time Machine shortcuts and Move to Trash are also on buttons in the window, none with Shift**, because a menu item keeps its enabled state from when its menu last opened and AppKit ignores Shift on a button.
+- **A possible-malware launch item shows search details on hover.** Edit > Copy (Command-C) on the selected row and Copy Details for Search on the clicked row copy the same sanitized line. The filename supplies a missing label or bundle ID, and an inconclusive signature check reads “signer unknown”.
 - **A table cell gets its model as a value**, because it can be built without the window's environment.
 - **The native Admin Mode toolbar button in both sections shows a warning icon on an orange background while active** and is disabled during a scan or move so neither changes mode midway.
 - **The Trash confirmation names each finding that needs administrator rights** and explains how to restore those items separately because Finder's Put Back works only for regular moves.
@@ -279,9 +286,9 @@ Rules that hold for the batch:
 The reference scripts and every implementation keep these rules:
 
 - **Regular account**: the app runs as the logged-in owner and never as root, and elevation is limited to the `sudo` that runs `tmutil` for exclusions and the `sudo` that starts the helper for admin mode (`DiskScanner.validate`, `TrashMover.move`, `SystemTmutil`, `HelperProcess`).
-- **Metadata-only scan**: the scan and the helper stay on the startup disk, never cross a mount point or follow a symbolic link, skip cloud placeholders so that they never trigger a download, and read file contents only to parse property lists and compare duplicates, which the helper never does (`walk`, `readFile`, `Helper`).
+- **Metadata-only scan**: the scan and the helper stay on the startup disk, never cross a mount point or follow a symbolic link, skip cloud placeholders so that they never trigger a download, and read file contents only to parse property lists, compare duplicates and inspect static code signatures, which the helper never does (`walk`, `readFile`, `Helper`).
 - **Scanned content is data**: nothing found on disk is executed, imported, or unpacked, and metadata files are read with a size cap (`read_small` in the script, `readPropertyList` in the app).
-- **Launch items are inspected only**: they are never started, unloaded, or edited, their command lines are never printed, and a launch item's file moves only to the Trash, as an item of a finding the owner checked, when its program is gone, when it is possible malware, or with the unused app or the leftover data it names.
+- **Launch items are inspected only.** They are never started, unloaded, or edited. A possible-malware finding can show the indicator path and share the label, program path, IDs and code signer for research. The search line never includes arguments. A launch item's file moves only to the Trash as part of a finding the owner checked, when its program is gone, when it is a stopped orphan, when it is possible malware, or with the unused app or leftover data it names.
 - **Removal means Trash**: a removed item goes to the Trash, never overwrites anything there, and the owner is told where to recover it (`SystemTrash`, `TrashResults`).
 - **Verify immediately before moving**: an item that changed since the scan, or that another process is using, stays in place (`TrashMover`).
 - **Failures keep the file**: a failed check or move leaves the item where it was and is reported to the owner (`SkipReason`).
@@ -297,9 +304,8 @@ The reference scripts and every implementation keep these rules:
 - **In standard mode, what the owner's account cannot see does not count as in use.** `lsof` lists only the owner's processes, so a file that a process of root or of another user holds open is not seen, though the program such a process runs is. A launch item the app may not read names nothing. Admin mode sees both. Start at `OpenFiles.snapshot`.
 - **A cache row inside another cache could never be moved.** The outer cache leaves the inner row's bytes out of its fingerprint, and the move measures the whole folder. No standard row nests, which a test checks. Start at `CacheDetector.scan`.
 - **Ordinary scripts in tool caches are reported as possible malware.** The Cargo registry, Xcode DerivedData, Gradle, and pnpm hold executables as a matter of course. Start at `MalwareDetector.scan`.
-- **A leftover can be listed although its vendor's app is installed, or late.** A helper or shared setting whose ID does not start with an installed app's ID is listed once it goes unused, such as `org.cups.printers`. An app that was removed recently is listed only after the cutoff passes, and so is data that stayed behind when its app moved. Entries that are not named after a bundle ID, such as `~/Library/Application Support/Figma`, are not collected, and neither they nor a helper with an ID of its own, such as `com.figma.agent`, go with an unused app. Start at `appDataEntries` and `coveringID` in `InstalledApps.swift`.
+- **A leftover can be listed although its vendor's app is installed, or late.** A helper or shared setting whose ID does not start with an installed app's ID is listed once it goes unused, such as `org.cups.printers`. The data of a recently removed app waits for the cutoff, as does data that stayed behind when its app moved. Entries that are not named after a bundle ID, such as `~/Library/Application Support/Figma`, are not collected, and neither they nor a helper with an ID of its own, such as `com.figma.agent`, go with an unused app. Start at `appDataEntries` and `coveringID` in `InstalledApps.swift`.
 - **A second copy of an app outside the Applications folders shares its data unseen.** Only apps in the Applications folders are counted, so the unused copy's finding can hold data that a copy elsewhere still uses, when that data has not changed since the cutoff. Start at `UnusedAppDetector.report`.
-- **A daemon that still runs from an uninstalled app's data is never listed.** Running keeps the data in use, so the leftover rule never reports it, and the launch item with it. Prompt [mvp/06](../prompts/mvp/06-orphan-daemons.md) owns the fix. Start at `LeftoverDetector.report`.
 - **Without Full Disk Access every scan notes `~/Library/Cookies`.** macOS guards that folder, so its entries join no finding until the access is granted. Start at `appDataFolders` in `JunkLocations.swift`.
 - **An access time can be old although the file is in use.** macOS refreshes it when a file is run or memory-mapped, but an ordinary read refreshes it only when it is older than the modification time. A file that is read daily and never edited can therefore be listed as unused, with a reason that says it was not opened. Start at `walk` in `FileWalker.swift`.
 - **Findings that share a hard-linked file can trade its bytes.** They go to the finding that is read first, so a size can differ from scan to scan, and a small finding can drop below its minimum. Start at `HardLinks` in `FileWalker.swift`.
@@ -318,6 +324,5 @@ The reference scripts and every implementation keep these rules:
 
 ## Roadmap
 
-- List the launch items of uninstalled apps that still run, which being in use keeps off the list today, as prompt [mvp/06](../prompts/mvp/06-orphan-daemons.md) describes.
 - Sign, notarize, and distribute the app with a stable identity, so that Full Disk Access survives an update.
 - Guide the owner through granting Full Disk Access.

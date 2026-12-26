@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import HDJanitorCore
 
@@ -6,6 +7,7 @@ import Testing
 //   HDJANITOR_BENCH=<folder> scripts/test.sh --filter RealScanTests
 //   HDJANITOR_REAL_SCAN=quick|home|disk|<folder> scripts/test.sh --filter RealScanTests
 //   HDJANITOR_IN_USE=1 with the line above also prints what is left off the list as in use
+//   HDJANITOR_ORPHANS=1 with the scan also prints listed and running orphan jobs
 //   HDJANITOR_TIME_MACHINE=1 scripts/test.sh --filter RealScanTests
 private let environment = ProcessInfo.processInfo.environment
 
@@ -64,9 +66,17 @@ struct RealScanTests {
         let home = URL.homeDirectory
         var result = ScanResult()
         var timings: [String] = []
+        let trial = environment["HDJANITOR_ORPHANS"] != nil
+        let jobs = OSAllocatedUnfairLock(initialState: [(item: LaunchItem, running: Bool)]())
+        var scanner = DiskScanner()
+        if trial {
+            var detector = LeftoverDetector()
+            detector.observeOrphan = { item, running in jobs.withLock { $0.append((item, running)) } }
+            scanner = DiskScanner(detectors: scanner.detectors.map { $0.id == detector.id ? detector : $0 })
+        }
         let time = try await seconds {
             let start = SuspendingClock.now
-            for await event in try DiskScanner().scan(options) {
+            for await event in try scanner.scan(options) {
                 switch event {
                 case .finding(let finding): result.findings.append(finding)
                 case .note(let note): result.notes.append(note)
@@ -78,6 +88,20 @@ struct RealScanTests {
         let findings = result.findings.largestFirst()
 
         print("REAL SCAN \(options.scope): \(findings.count) findings, \(result.notes.count) notes, \(String(format: "%.1f", time)) s  [\(timings.joined(separator: ", "))]")
+        if trial {
+            let candidates = jobs.withLock { $0.sorted { $0.item.path < $1.item.path } }
+            let noSnapshot = result.notes.contains { $0.location.path == "/usr/sbin/lsof" }
+            #expect(!noSnapshot, "The orphan trial needs an open-file snapshot")
+            print("ORPHANS: \(candidates.count) candidates, \(findings.filter { $0.details != nil }.count) possible-malware launch items")
+            for (item, running) in candidates {
+                let finding = findings.first { $0.items.contains { $0.path == item.path } }
+                let state = finding?.category.rawValue ?? (running ? "running, kept" : "kept")
+                let reason = finding?.reason ?? (running ? "Program in use" : "Not eligible for removal")
+                let path = displayPath(URL(filePath: item.path))
+                let program = displayPath(URL(filePath: item.arguments[0]))
+                print("ORPHAN [\(state)] \(path) | \(sanitized(item.associatedIDs.joined(separator: ", "))) | \(program) | \(reason)")
+            }
+        }
         for finding in findings.prefix(25) {
             print(String(format: "  %10d KB  %@  %@  %@%@  %@", finding.size / 1024, finding.category.rawValue,
                          finding.risk.rawValue, finding.needsAdmin ? "[admin] " : "",

@@ -241,3 +241,156 @@ struct LeftoverDetectorTests {
         #expect(result.notes.count == 1)
     }
 }
+
+extension LeftoverDetectorTests {
+    private func orphanFixture() throws -> Fixture {
+        let tree = try Fixture(in: Fixture.buildFolder)
+        try tree.app("Apps/Editor.app", id: "com.acme.editor")
+        return tree
+    }
+
+    @Test(arguments: ["org.nixos.nix-daemon", "sh.brew.ollama", "com.example.gone.agent"])
+    func launchItemWithoutAssociatedIDsIsNotAnOrphan(name: String) async throws {
+        let tree = try orphanFixture()
+        let program = try tree.file("bin/tool")
+        try tree.plist("Library/LaunchAgents/\(name).plist", ["Program": program, "Label": name])
+        let control = try tree.plist("Library/LaunchAgents/control.plist", [
+            "Program": program, "AssociatedBundleIdentifiers": "com.example.gone",
+        ])
+
+        let result = try await tree.scanner([detector()]).run(.fixture(.quick))
+        #expect(result.findings.flatMap(\.items).map(\.path) == [control])
+    }
+
+    @Test(arguments: [
+        (["us.zoom.xos"], "us.zoom.xos", false),
+        (["com.google.GoogleUpdater"], "com.google.Chrome", false),
+        (["com.microsoft.EdgeUpdater"], "com.microsoft.VSCode", false),
+        (["com.dropbox.DropboxUpdater"], "com.getdropbox.dropbox", false),
+        (["com.example.tool"], "com.example.tool", true),
+        (["com.apple.example"], "com.acme.editor", false),
+        (["com.example.gone", "org.other.tool"], "org.other.tool", false),
+    ])
+    func launchItemOfAnInstalledAppOrVendorIsNotAnOrphan(ids: [String], installed: String, spotlight: Bool) async throws {
+        let tree = try orphanFixture()
+        try tree.app(spotlight ? "Tools/Tool.app" : "Apps/Tool.app", id: installed)
+        let program = try tree.file("Library/Application Support/GoogleUpdater.app/Contents/MacOS/tool")
+        try tree.plist("Library/LaunchAgents/test.plist", ["Program": program, "AssociatedBundleIdentifiers": ids])
+        let control = try tree.plist("Library/LaunchAgents/control.plist", [
+            "Program": program, "AssociatedBundleIdentifiers": ["com.absent.editor"],
+        ])
+
+        let scanner = tree.scanner([detector(spotlight: spotlight ? [installed] : [])])
+        #expect(try await scanner.run(.fixture(.quick)).findings.flatMap(\.items).map(\.path) == [control])
+    }
+
+    @Test(arguments: [
+        ("com.microsoft.EdgeUpdater", "stopped", true),
+        ("com.example.gone", "stopped", false),
+        ("com.example.gone", "running", false),
+        ("com.example.gone", "no snapshot", false),
+        ("com.example.gone", "missing", false),
+    ])
+    func stoppedOrphanIsACautionLeftover(id: String, state: String, admin: Bool) async throws {
+        let tree = try orphanFixture()
+        let folder = admin ? "Library/LaunchDaemons" : "Library/LaunchAgents"
+        let program = state == "missing" ? tree.path("missing") : try tree.file("program")
+        let path = try tree.plist("\(folder)/\(id).wake.plist", ["AssociatedBundleIdentifiers": id, "Program": program])
+        if admin { chmod(tree.path(folder), 0o555) }
+        let scanner = DiskScanner(detectors: [detector(launchFolders: [folder])], home: tree.url(""), applications: tree.url("Apps"),
+                                  openFiles: { state == "no snapshot" ? nil : OpenFiles(paths: state == "running" ? [program] : []) })
+        let result = try await scanner.run(.fixture(.quick))
+        if state == "running" || state == "no snapshot" {
+            #expect(result.findings.isEmpty)
+            return
+        }
+        let finding = try #require(result.findings.first)
+        #expect(result.findings.count == 1)
+        #expect(finding.items.map(\.path) == [path])
+        #expect(finding.category == .leftover)
+        if state == "missing" {
+            #expect(finding.reason == "Launch item whose program is gone: ~/missing")
+            return
+        }
+        #expect(finding.needsAdmin == admin)
+        #expect(finding.risk == .caution)
+        #expect(finding.reason == "No installed app has the ID \(id), the only sign this job is unused")
+    }
+
+    @Test func orphanWithMultipleIDsLeavesDataAndProgramInPlace() async throws {
+        let tree = try orphanFixture()
+        let ids = ["com.example.gone", "org.other.tool"]
+        for id in ids { try tree.file("Library/Application Support/\(id)/data") }
+        let program = try tree.file("usr/local/libexec/shared-helper")
+        chmod(program, 0o755)
+        tree.age(days: 300)
+        let path = try tree.plist("Library/LaunchAgents/com.example.shared.plist", [
+            "AssociatedBundleIdentifiers": ids, "Program": program,
+        ])
+        var detector = detector()
+        detector.libexec = tree.path("usr/local/libexec")
+        let result = try await tree.scanner([detector]).run(.fixture(.quick))
+        #expect(result.findings.count == 1)
+        let finding = try #require(result.findings.first)
+        #expect(finding.items.map(\.path) == [path])
+        #expect(finding.risk == .caution)
+        #expect(finding.reason == "No installed app has any of the IDs com.example.gone, org.other.tool, the only sign this job is unused")
+    }
+
+    @Test(arguments: [
+        ("Application Support/com.example.gone", 300, true),
+        ("Application Support/com.example.gone", 10, false),
+        ("PrivilegedHelperTools/com.example.gone.helper", 300, true),
+    ])
+    func orphanDataJoinsOnlyAfterTheUnusedPeriod(entry: String, days: Int, joins: Bool) async throws {
+        let tree = try orphanFixture()
+        let helper = entry.hasPrefix("PrivilegedHelperTools/")
+        let data = "Library/" + entry
+        try tree.file(helper ? data : data + "/file")
+        let program = helper ? tree.path(data) : try tree.file("program")
+        tree.age(data, days: days)
+        if helper { chmod(tree.path("Library/PrivilegedHelperTools"), 0o555) }
+        let job = try tree.plist("Library/LaunchAgents/com.example.gone.helper.plist", [
+            "AssociatedBundleIdentifiers": "com.example.gone", "Program": program,
+        ])
+        let scanner = tree.scanner([detector(dataFolders: dataFolders + ["Library/PrivilegedHelperTools"])])
+        let result = try await scanner.run(.fixture(.quick))
+        #expect(result.findings.count == 1)
+        let finding = try #require(result.findings.first)
+        #expect(finding.risk == .caution)
+        #expect(finding.needsAdmin == helper)
+        #expect(finding.items.map(\.path).sorted() == (joins ? [job, tree.path(data)] : [job]).sorted())
+    }
+
+    @Test(arguments: [
+        ("usr/local/libexec/gone-helper", 300, "unsigned", true),
+        ("usr/local/libexec/gone-helper", 10, "unsigned", false),
+        ("usr/local/libexec/gone-helper", 300, "Apple", false),
+        ("usr/libexec/example", 300, "unsigned", false),
+        ("Library/PrivilegedHelperTools/com.apple.example", 300, "system job", false),
+        ("Library/Extensions/Gone.kext/Contents/MacOS/Gone", 300, "unsigned", false),
+        ("usr/local/bin/gone-helper", 300, "unsigned", false),
+        ("usr/local/libexec/gone-helper", 300, "no execute", false),
+        ("usr/local/libexec/gone-helper", 300, "unknown", false),
+    ])
+    func orphanProgramJoinsOnlyWhenUnusedAndNotApples(name: String, days: Int, kind: String, joins: Bool) async throws {
+        let tree = try orphanFixture()
+        let program = try tree.file(name)
+        if kind == "Apple" {
+            try Data(contentsOf: URL(filePath: "/usr/bin/true")).write(to: tree.url(name))
+        }
+        chmod(program, kind == "unknown" ? 0o111 : kind == "no execute" ? 0o644 : 0o755)
+        tree.age(name, days: days)
+        let id = kind == "system job" ? "com.apple.example" : "com.example.gone"
+        let path = try tree.plist("Library/LaunchAgents/\(id).plist", ["Program": program, "AssociatedBundleIdentifiers": [id]])
+        var detector = detector()
+        detector.libexec = tree.path("usr/local/libexec")
+        let findings = try await tree.scanner([detector]).run(.fixture(.quick)).findings
+        if kind == "system job" {
+            #expect(findings.isEmpty)
+        } else {
+            #expect(findings.count == 1)
+            #expect(findings.flatMap(\.items).map(\.path).sorted() == (joins ? [path, program] : [path]).sorted())
+        }
+    }
+}

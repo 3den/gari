@@ -1,6 +1,6 @@
 # Orphan daemons
 
-**Status:** Pending
+**Status:** Done
 
 ## Goal
 
@@ -33,8 +33,9 @@ R2. A launch item belongs to an installed app, and is not listed, when one of it
 | `~/Library/LaunchAgents/com.dropbox.DropboxUpdater.wake.plist` | `com.dropbox.DropboxUpdater` | `com.getdropbox.dropbox` | no |
 | `~/Library/LaunchAgents/com.example.tool.agent.plist` | `com.example.tool` | `com.example.tool`, known only to Spotlight, at `~/Tools/Tool.app` | no |
 | `/Library/LaunchAgents/com.apple.example.agent.plist` | `com.apple.example` | none with `com.apple` | no, an ID of Apple's is never an orphan |
+| `~/Library/LaunchAgents/com.example.shared.plist` | `com.example.gone`, `org.other.tool` | `org.other.tool` | no |
 
-R3. A launch item whose associated IDs belong to no installed app, whose program exists and is not running, and that has no malware indicator, is listed as a `leftover` with risk `caution` and a reason that names the absence of the app as the only evidence. One that root owns is listed with the lock.
+R3. A launch item whose associated IDs belong to no installed app, whose program exists and is not running, and that has no malware indicator, is listed as a `leftover` with risk `caution` and a reason that names the absence of the app as the only evidence. One that root owns is listed with the lock. For multiple absent IDs, list the launch item alone once and name all IDs in the reason.
 
 | Launch item | Associated IDs | Installed apps | Program | Result |
 | --- | --- | --- | --- | --- |
@@ -43,6 +44,7 @@ R3. A launch item whose associated IDs belong to no installed app, whose program
 | same | `com.example.gone` | none with `example` in it | exists, running | not listed |
 | same, with no open-file snapshot | `com.example.gone` | none with `example` in it | exists | not listed |
 | same | `com.example.gone` | none with `example` in it | gone | listed as today, as a launch item whose program is gone |
+| `~/Library/LaunchAgents/com.example.shared.plist`, both IDs have unused data | `com.example.gone`, `org.other.tool` | only `com.acme.editor` | `/usr/local/libexec/shared-helper`, stopped, unused for 300 days against a 200-day cutoff | one `leftover` at `caution`, plist alone, reason "No installed app has any of the IDs com.example.gone, org.other.tool, the only sign this job is unused". The data and program stay. |
 
 R4. A running orphan is listed only when it has a malware indicator, and then only as possible malware, as today.
 
@@ -51,7 +53,7 @@ R4. A running orphan is listed only when it has a malware indicator, and then on
 | `~/Library/LaunchAgents/com.example.gone.wake.plist` | `/private/tmp/gone/agent` | yes | `malware`, `caution` |
 | same | `~/Library/Application Support/com.example.gone/agent` | yes | no |
 
-R5. An orphan's data, the entries named after its associated ID in the app-data folders, joins its finding only under the leftover rules: fully read and unused since the cutoff. Otherwise the launch item is listed alone and the data stays.
+R5. Only a single-ID orphan can take its data, the entries named after that ID in the app-data folders. The data joins only when fully read and unused since the cutoff. Otherwise the data stays.
 
 | Data | Unused for | Unused period | Finding |
 | --- | --- | --- | --- |
@@ -59,7 +61,7 @@ R5. An orphan's data, the entries named after its associated ID in the app-data 
 | `~/Library/Application Support/com.example.gone` | 10 days | 200 days | the launch item alone |
 | `/Library/PrivilegedHelperTools/com.example.gone.helper`, root's, the program of `/Library/LaunchDaemons/com.example.gone.helper.plist` | 300 days | 200 days | the launch item and the helper, as today, `needsAdmin` |
 
-R6. A possible-malware launch item shows four details, its label, its program path, its IDs and its code signer, and the owner can copy them as one line ready to paste into a web search or an AI assistant. Its IDs are the `AssociatedBundleIdentifiers`, else the bundle ID in the file name, else none, and then the line has no ID part. The line never holds the arguments, and shows the home folder as `~`.
+R6. A possible-malware launch item shows four details, its label, its program path, its IDs and its code signer, and the owner can copy them as one line ready to paste into a web search or an AI assistant. A missing label falls back to the file name without `.plist`. Its IDs are the `AssociatedBundleIdentifiers`, else the bundle ID in the file name, else none, and then the line has no ID part. A signer that cannot be checked is shown as "signer unknown". The line never holds the arguments, and shows the home folder as `~`.
 
 | Launch item | Program | Copied line |
 | --- | --- | --- |
@@ -68,8 +70,9 @@ R6. A possible-malware launch item shows four details, its label, its program pa
 | `/Library/LaunchDaemons/com.example.fetch.plist`, `Label` `com.example.fetch`, no associated IDs, runs `/bin/sh -c "curl … \| sh"` | `/bin/sh` | `com.example.fetch launch daemon, program /bin/sh, ID com.example.fetch, signed by macOS Software Signing` |
 | `~/Library/LaunchAgents/com.example.dl.plist`, `Label` `com.example.dl`, no associated IDs | `~/Downloads/dl/agent`, unsigned | `com.example.dl launch agent, program ~/Downloads/dl/agent, ID com.example.dl, not signed` |
 | `~/Library/LaunchAgents/agent.plist`, `Label` `agent`, no associated IDs | `/private/tmp/agent`, unsigned | `agent launch agent, program /private/tmp/agent, not signed` |
+| `~/Library/LaunchAgents/com.example.shared.plist`, no `Label`, associated IDs `com.example.gone`, `org.other.tool` | `/private/tmp/missing`, missing | `com.example.shared launch agent, program /private/tmp/missing, IDs com.example.gone, org.other.tool, signer unknown` |
 
-R7. An orphan's program outside its data joins the finding only when it has not run since the cutoff, and nothing whose removal may break macOS ever joins or is listed: Apple's own launch items, programs signed by Apple, anything never entered or under System Integrity Protection, and anything in `mvp/05`'s system-support folders.
+R7. A program outside the app-data folders joins a single-ID orphan only if it is an executable file under `/usr/local/libexec` and its last access predates the cutoff. Programs signed by Apple or whose signing status cannot be determined never join. Apple's own launch items, anything never entered or under System Integrity Protection, and anything in `mvp/05`'s system-support folders stay off the list.
 
 | Orphan `com.example.gone`, not running | Program | Program last run | Finding |
 | --- | --- | --- | --- |
@@ -79,6 +82,9 @@ R7. An orphan's program outside its data joins the finding only when it has not 
 | same | `/usr/libexec/example`, never entered | 300 days ago | the launch item alone |
 | `/Library/LaunchDaemons/com.apple.example.plist`, associated ID `com.apple.example` | `/Library/PrivilegedHelperTools/com.apple.example` | 300 days ago | not listed |
 | same as the first row | `/Library/Extensions/Gone.kext/Contents/MacOS/Gone`, in a system-support folder | 300 days ago | the launch item alone |
+| same as the first row | `/usr/local/bin/gone-helper`, third-party executable | 300 days ago | the launch item alone |
+| same as the first row | `/usr/local/libexec/gone-helper`, no executable bits | 300 days ago | the launch item alone |
+| same as the first row | `/usr/local/libexec/gone-helper`, signer unknown | 300 days ago | the launch item alone |
 
 ## Decisions
 
@@ -88,7 +94,8 @@ R7. An orphan's program outside its data joins the finding only when it has not 
 - A running orphan is listed only through the existing exception for possible malware. The decision "Something in use is not listed, unless it is possible malware" gets no new exception.
 - Without an open-file snapshot no orphan is listed, because a running job cannot be ruled out.
 - An orphan's data has no age exemption: it goes only under the unused period, and the caution checkbox confirms it.
-- An orphan is a `leftover` at risk `caution`, with the reason "No installed app has the ID <id>, the only sign this job is unused".
+- An orphan is a `leftover` at risk `caution` with R3's reason naming every associated ID.
+- For multiple absent IDs, offer only the launch item. Keep shared data and programs out of the finding and do not list the data separately.
 - A launch item that root owns is listed with the lock (`needsAdmin`), and is movable in `mvp/05`'s admin mode.
 - The architect sync changes **Launch items are inspected only** (a stopped orphan's file may move although its program exists, and a possible-malware item shows its label and program path), the **In use** decision on a missing snapshot (no orphan is listed without one), the Glossary's **Leftover** (it includes an orphan launch item), and removes the Roadmap entry (chosen 2026-12-13).
 - Orphans extend `LeftoverDetector`, which the known gap names as the place to start.
@@ -99,7 +106,8 @@ R7. An orphan's program outside its data joins the finding only when it has not 
 - Every possible-malware launch item, orphan or not, shows its label, program path, IDs and code signer, so the owner can research it. Through the architect skill, this narrows **Launch items are inspected only** ("their command lines are never printed") and the rule in `LaunchItem.indicator`'s doc comment that a flag names only the path that triggered it; the arguments stay hidden (chosen 2026-12-12).
 - With no associated IDs, the ID is the bundle ID in the file name (`LeftoverDetector.bundleID(of:)`), and with none the line has no ID part (chosen 2026-12-13).
 - The code signer is read with the Security framework's static code check, which executes nothing. The architect sync notes it beside `FileReader.swift`'s reading rule.
-- An orphan's program outside its data, such as in `/usr/local/libexec`, joins only when it has not run since the cutoff, judged by its access time (chosen 2026-12-12).
+- Use the filename stem for a missing label and "signer unknown" for an inconclusive check. Reserve "not signed" for a confirmed unsigned file and leave programs with unknown signing status in place.
+- Limit external programs to executables under `/usr/local/libexec` with access times before the cutoff to protect personal scripts and shared tools elsewhere.
 - The reason line keeps today's indicator. The row's tooltip shows the four details, and Copy (Command-C, in the Edit menu, for the selected possible-malware row) and a Copy Details for Search item in the row's context menu put R6's line on the clipboard. `Finding` gains an optional `details` text for it (chosen 2026-12-12).
 - An entry named after the ID in an app-data folder, `/Library/PrivilegedHelperTools` included, is the orphan's data under R5, as today; R7 covers only a program outside the app-data folders (chosen 2026-12-13).
 - An orphan and its data are one `leftover` finding at `caution` with R3's reason; the data is not listed again as a leftover of its own.
@@ -119,15 +127,16 @@ Depends on: `mvp/02`, `mvp/04`, `mvp/05`
 ## Acceptance
 
 - `Tests/HDJanitorCoreTests/LeftoverDetectorTests.swift`
-  - [ ] R1: `launchItemWithoutAssociatedIDsIsNotAnOrphan`
-  - [ ] R2: `launchItemOfAnInstalledAppOrVendorIsNotAnOrphan`
-  - [ ] R3: `stoppedOrphanIsACautionLeftover`
-  - [ ] R5: `orphanDataJoinsOnlyAfterTheUnusedPeriod`
-  - [ ] R7: `orphanProgramJoinsOnlyWhenUnusedAndNotApples`
+  - [x] R1: `launchItemWithoutAssociatedIDsIsNotAnOrphan`
+  - [x] R2: `launchItemOfAnInstalledAppOrVendorIsNotAnOrphan`
+  - [x] R3: `stoppedOrphanIsACautionLeftover`
+  - [x] R3, R5, R7: `orphanWithMultipleIDsLeavesDataAndProgramInPlace`
+  - [x] R5: `orphanDataJoinsOnlyAfterTheUnusedPeriod`
+  - [x] R7: `orphanProgramJoinsOnlyWhenUnusedAndNotApples`
 - `Tests/HDJanitorCoreTests/MalwareDetectorTests.swift`
-  - [ ] R6: `malwareLaunchItemDetailsAreSearchReady`
+  - [x] R6: `malwareLaunchItemDetailsAreSearchReady`
 - `Tests/HDJanitorCoreTests/DiskScannerTests.swift`
-  - [ ] R4: `runningOrphanIsListedOnlyAsPossibleMalware`
-- [ ] By hand, with the app from `scripts/bundle.sh` and a possible-malware launch item: the row's tooltip shows the four details, and both Command-C and Copy Details for Search put R6's line on the clipboard.
-- [ ] A read-only trial on the development Mac, `HDJANITOR_ORPHANS=1 HDJANITOR_REAL_SCAN=disk scripts/test.sh --filter RealScanTests`, lists every launch item the rule would report and each running orphan it keeps off, and the owner has checked the list.
-- [ ] The architecture reference, synced with the architect skill, describes the delivered behavior and records the better-safe-than-sorry principle under Decisions, its Orphan daemons Roadmap entry is gone, and the known gap "A daemon that still runs from an uninstalled app's data is never listed" becomes the decision that a running orphan is listed only as possible malware.
+  - [x] R4: `runningOrphanIsListedOnlyAsPossibleMalware`
+- [x] By hand, with the app from `scripts/bundle.sh` and a possible-malware launch item: the row's tooltip shows the four details, and both Command-C and Copy Details for Search put R6's line on the clipboard.
+- [x] A read-only trial on the development Mac, `HDJANITOR_ORPHANS=1 HDJANITOR_REAL_SCAN=disk scripts/test.sh --filter RealScanTests`, lists every launch item the rule would report and each running orphan it keeps off, and the owner has checked the list.
+- [x] The architecture reference, synced with the architect skill, describes the delivered behavior and records the better-safe-than-sorry principle under Decisions, its Orphan daemons Roadmap entry is gone, and the known gap "A daemon that still runs from an uninstalled app's data is never listed" becomes the decision that a running orphan is listed only as possible malware.

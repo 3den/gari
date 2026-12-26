@@ -420,3 +420,27 @@ private struct NeedsAdminProbe: Detector {
         }
     }
 }
+
+extension DiskScannerTests {
+    @Test(arguments: [true, false])
+    func runningOrphanIsListedOnlyAsPossibleMalware(suspicious: Bool) async throws {
+        let tree = try Fixture(in: Fixture.buildFolder)
+        let program = suspicious ? try fixture.file("gone/agent") : try tree.file("Library/Application Support/com.example.gone/agent")
+        let path = try tree.plist("Library/LaunchAgents/com.example.gone.wake.plist", [
+            "Program": program, "AssociatedBundleIdentifiers": ["com.example.gone"],
+        ])
+        let folders = ["Library/LaunchAgents"]
+        let detectors: [any Detector] = [
+            LeftoverDetector(dataFolders: ["Library/Application Support"], launchFolders: folders, spotlightIDs: { ["com.acme.editor"] }),
+            MalwareDetector(launchFolders: folders, cacheLocations: []),
+        ]
+        let scanner = DiskScanner(detectors: detectors, home: tree.url(""), applications: tree.url("Apps"),
+                                  openFiles: { OpenFiles(paths: [program]) })
+        let findings = try await scanner.run(.fixture(.quick)).findings
+        #expect(findings.map(\.category) == (suspicious ? [.malware] : []))
+        #expect(findings.map(\.risk) == (suspicious ? [.caution] : []))
+        #expect(findings.flatMap(\.items).map(\.path) == (suspicious ? [path] : []))
+        let stopped = try await tree.scanner(detectors).run(.fixture(.quick))
+        #expect(stopped.findings.map(\.category) == (suspicious ? [.malware] : [.leftover]))
+    }
+}

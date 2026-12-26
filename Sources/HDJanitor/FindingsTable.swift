@@ -34,12 +34,20 @@ struct FindingsTable: View {
             .width(min: 80, ideal: 100, max: 130)
             TableColumn("Reason", value: \.reason) { row in
                 Text(row.reason)
-                    .help(row.reason)
+                    .help(row.help)
             }
             .width(min: 120, ideal: 320)
         }
+        // Let the focused table handle Edit > Copy, leaving text fields' shortcuts alone.
+        .copyable(details(for: model.selection).map { [$0] } ?? [])
         // The menu acts on the row under the pointer, which a right-click does not select.
         .contextMenu(forSelectionType: FindingRow.ID.self) { clicked in
+            if let text = details(for: clicked.first) {
+                Button("Copy Details for Search") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                }
+            }
             if !clicked.isEmpty {
                 Button("Reveal in Finder") { model.reveal(clicked) }
             }
@@ -49,5 +57,10 @@ struct FindingsTable: View {
         .overlay {
             EmptyFindingsView()
         }
+    }
+
+    private func details(for id: FindingRow.ID?) -> String? {
+        guard let id else { return nil }
+        return model.visibleRows.first { $0.id == id }?.finding.details
     }
 }

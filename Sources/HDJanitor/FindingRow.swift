@@ -15,6 +15,7 @@ struct FindingRow: Identifiable, Equatable {
     var id: String { finding.id }
     var size: Int64 { finding.size }
     var reason: String { finding.reason }
+    var help: String { finding.details.map { reason + "\n" + $0 } ?? reason }
 
     init(_ finding: Finding) {
         self.finding = finding

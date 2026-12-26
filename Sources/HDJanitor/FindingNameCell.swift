@@ -27,8 +27,16 @@ struct FindingNameCell: View {
                 .accessibilityLabel("\(row.name), needs administrator")
                 .accessibilityHidden(hasCheckbox)
         }
-        .help(!needsAdmin ? row.name
-              : model.isAdmin ? "\(row.name). Needs administrator rights, which admin mode has."
-              : "\(row.name). Needs administrator rights. Turn on Admin Mode to move it.")
+        .help(nameHelp)
+    }
+
+    private var nameHelp: String {
+        var text = row.name
+        if row.finding.needsAdmin {
+            text += model.isAdmin ? ". Needs administrator rights, which admin mode has."
+                                  : ". Needs administrator rights. Turn on Admin Mode to move it."
+        }
+        if let details = row.finding.details { text += "\n" + details }
+        return text
     }
 }

@@ -56,6 +56,8 @@ public struct Finding: Sendable, Hashable, Identifiable {
     public var lastUsed: Date?
     public var risk: RiskTier
     public var reason: String
+    /// The search-ready description of a possible-malware launch item.
+    public var details: String?
     /// The `Detector.id` that produced it.
     public var detector: String
     /// The owner cannot move at least one item without administrator rights.
@@ -63,7 +65,7 @@ public struct Finding: Sendable, Hashable, Identifiable {
 
     public init(
         id: String, category: FindingCategory, items: [FindingItem], related: [URL] = [], size: Int64,
-        lastUsed: Date? = nil, risk: RiskTier, reason: String, detector: String, needsAdmin: Bool
+        lastUsed: Date? = nil, risk: RiskTier, reason: String, details: String? = nil, detector: String, needsAdmin: Bool
     ) {
         self.id = id
         self.category = category
@@ -73,6 +75,7 @@ public struct Finding: Sendable, Hashable, Identifiable {
         self.lastUsed = lastUsed
         self.risk = risk
         self.reason = reason
+        self.details = details
         self.detector = detector
         self.needsAdmin = needsAdmin
     }
