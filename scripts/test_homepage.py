@@ -1,0 +1,74 @@
+"""Check the static page as served at either GitHub Pages base path."""
+
+import unittest
+from pathlib import Path
+from urllib.parse import urljoin, urlsplit
+from xml.etree import ElementTree
+
+SITE = Path(__file__).resolve().parents[1] / "site"
+
+
+def text(element):
+    return " ".join("".join(element.itertext()).split())
+
+
+class HomepageTests(unittest.TestCase):
+    def setUp(self):
+        self.page = ElementTree.parse(SITE / "index.html")
+
+    def test_homepage_branding(self):
+        icon = self.page.find(".//header//img").get("src")
+        self.assertEqual(self.page.find(".//link[@rel='icon']").get("href"), icon)
+        self.assertEqual((SITE / icon).read_bytes(), (SITE.parent / "Resources/AppIcon.png").read_bytes())
+
+        stylesheet = self.page.find(".//link[@rel='stylesheet']").get("href")
+        css = (SITE / stylesheet).read_text()
+        for token in ("#faebd0", "#ff770f", "#33160c", "ui-rounded"):
+            self.assertIn(token, css)
+
+    def test_cleanup_overview(self):
+        intro = text(self.page.find(".//main/section"))
+        for term in ("Gari", "open-source", "Mac", "cleanup", "View source", "Download for Mac"):
+            self.assertIn(term, intro)
+
+        findings = self.page.find(".//figure")
+        self.assertIn("sample", text(findings.find("figcaption")).lower())
+        description = findings.find(".//img").get("alt").lower()
+        for term in ("duplicate", "largest first", "unchecked"):
+            self.assertIn(term, description)
+        content = text(self.page.find("main"))
+        self.assertRegex(content, r"confirm[^.]*Trash")
+        for term in ("Time Machine", "Xcode", "DerivedData", "backups", "on disk"):
+            self.assertIn(term, content)
+
+    def test_release_and_repository(self):
+        intro = text(self.page.find(".//main/section"))
+        for term in ("0.1.0", "macOS 14+", "Intel", "Apple silicon", "notarized", "macOS may block"):
+            self.assertIn(term, intro)
+        links = {(text(a), a.get("href")) for a in self.page.iter("a")}
+        for label, path in [
+            ("Download for Mac", "/releases/download/v0.1.0/Gari-0.1.0-macOS.dmg"),
+            ("View source", ""),
+            ("Build from source", "#build-from-source"),
+            ("GPLv3", "/blob/main/LICENSE"),
+            ("Branding terms", "/blob/main/BRANDING.md"),
+        ]:
+            self.assertIn((label, "https://github.com/3den/gari" + path), links)
+
+    def test_site_paths(self):
+        ids = {element.get("id") for element in self.page.iter()}
+        for base in ("/gari/", "/"):
+            for element in self.page.iter():
+                link = element.get("href") or element.get("src")
+                if not link or link.startswith("https://"):
+                    continue
+                url = urlsplit(urljoin(base, link))
+                self.assertFalse(url.netloc)
+                self.assertTrue(url.path.startswith(base), link)
+                self.assertTrue((SITE / (url.path[len(base):] or "index.html")).is_file(), link)
+                if url.fragment:
+                    self.assertIn(url.fragment, ids)
+
+
+if __name__ == "__main__":
+    unittest.main()

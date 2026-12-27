@@ -38,4 +38,6 @@ Please [open an issue](https://github.com/3den/gari/issues/new) to report a bug 
 
 ## License
 
-Gari’s code is available under the [MIT License](LICENSE). The Gari name, logo, and app icon have [separate terms](BRANDING.md).
+Copyright © 2026 Marcelo Eden.
+
+Gari’s code and documentation are licensed under the [GNU General Public License, version 3 only](LICENSE) (`GPL-3.0-only`). The Gari name, logo, and app icon have [separate terms](BRANDING.md).

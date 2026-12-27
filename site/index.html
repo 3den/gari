@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en" id="top">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Gari — Open-source disk cleanup for Mac</title>
+  <meta name="description" content="Find duplicate files, caches and unused apps on your Mac. Review what to move to the Trash and keep rebuildable files out of Time Machine backups." />
+  <link rel="icon" href="AppIcon.png" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+  <header>
+    <nav aria-label="Main">
+      <a class="brand" href="#top"><img src="AppIcon.png" width="48" height="48" alt="" />Gari</a>
+      <a href="#cleanup">How it works</a>
+      <a href="#backups">Time Machine</a>
+      <a class="external" href="https://github.com/3den/gari">GitHub</a>
+    </nav>
+  </header>
+  <main>
+    <section class="hero" aria-labelledby="headline">
+      <div class="overview">
+        <img class="icon" src="AppIcon.png" width="1254" height="1254"
+          alt="Gari’s capybara in an orange uniform sweeps away a file and a bug." />
+        <div>
+          <h1 id="headline">Disk cleanup <br />for <span>Mac.</span></h1>
+          <p class="intro">Gari is an open-source app that finds duplicates, caches, and unused apps. You choose what goes to the Trash.</p>
+          <div class="actions">
+            <a class="download" href="https://github.com/3den/gari/releases/download/v0.1.0/Gari-0.1.0-macOS.dmg">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+              Download for Mac
+            </a>
+            <a href="https://github.com/3den/gari">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>
+              View source
+            </a>
+          </div>
+          <p class="release">Gari 0.1.0 · macOS 14+ · Apple silicon and Intel</p>
+          <p class="notice">Apple hasn’t notarized this build, so macOS may block it. <a href="#install">Installation</a></p>
+        </div>
+      </div>
+      <figure>
+        <a href="findings.png" title="Enlarge the Findings screenshot">
+          <img src="findings.png" width="2620" height="1070" fetchpriority="high"
+            alt="Gari’s Findings window shows ten items, largest first, all unchecked. The 5.8 GB Workshop.mov and 2.4 GB Photos.zip in Downloads are duplicates of files in Movies and Pictures." />
+        </a>
+        <figcaption>Sample scan of a home folder. Gari found a 5.8 GB copy of Workshop.mov in Downloads.</figcaption>
+      </figure>
+    </section>
+
+    <section id="cleanup" aria-labelledby="cleanup-title">
+      <h2 id="cleanup-title">How it works</h2>
+      <div class="steps">
+        <div>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+          <h3>Choose where to scan</h3>
+          <p>Run a quick check for caches and logs, pick a few folders, or scan your entire startup disk. You decide how long a file must sit unused.</p>
+        </div>
+        <div>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M3 12h12M3 18h6"/></svg>
+          <h3>Review the largest files first</h3>
+          <p>Filter by category or risk. Gari explains why it flagged each item and shows which copy of a duplicate file you’ll keep.</p>
+        </div>
+        <div>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5 12 2l8 3v6q0 7-8 11-8-4-8-11ZM8.5 11.5l2.5 2.5 5-5"/></svg>
+          <h3>Choose what goes</h3>
+          <p>Nothing starts selected. Check the items you want to remove and confirm the move to the Trash. Gari skips files that are in use or have changed since the scan.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="backups" aria-labelledby="backups-title">
+      <div>
+        <h2 id="backups-title">Keep backups small</h2>
+        <p>Xcode can rebuild the files in DerivedData. Exclude that folder from backups and the files stay on disk, ready for your next build.</p>
+        <p>Gari shows what Time Machine already skips and lets you add or remove exclusions.</p>
+      </div>
+      <figure>
+        <a href="time-machine.png" title="Enlarge the Time Machine screenshot">
+          <img src="time-machine.png" width="1940" height="840" loading="lazy"
+            alt="Gari lists DerivedData and the npm cache as excluded. Homebrew, pnpm and pip caches are still backed up." />
+        </a>
+        <figcaption>Sample exclusions for Xcode and npm.</figcaption>
+      </figure>
+    </section>
+
+    <section id="install" aria-labelledby="install-title">
+      <h2 id="install-title">Install Gari</h2>
+      <p>Open the downloaded DMG, drag Gari to Applications, then eject the disk image.</p>
+      <p>Apple hasn’t notarized this release. If macOS blocks it, you can build Gari locally with Swift 6.2 or later.</p>
+      <a class="external" href="https://github.com/3den/gari#build-from-source">Build from source</a>
+    </section>
+  </main>
+  <footer>
+    <span>© 2026 Marcelo Eden</span>
+    <a href="https://github.com/3den/gari/blob/main/LICENSE">GPLv3</a>
+    <a href="https://github.com/3den/gari/blob/main/BRANDING.md">Branding terms</a>
+    <a href="https://github.com/3den/gari/issues/new">Report an issue</a>
+  </footer>
+</html>
