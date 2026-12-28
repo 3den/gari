@@ -78,12 +78,12 @@ public struct ProtectedLocations: Sendable {
         neverWhole.contains(path) || neverWholeChildrenOf.contains(split(path).parent)
     }
 
-    /// Folders under `/Library` whose removal may break macOS. Nothing inside them is listed, as administrator or not.
+    /// System support folders and the installed helper stay out of scans and moves in either mode.
     public static let systemSupport = [
         "Extensions", "SystemExtensions", "DriverExtensions", "StagedExtensions", "StagedDriverExtensions", "KernelCollections",
         "Filesystems", "Security", "DirectoryServices", "OpenDirectory", "Keychains", "Preferences", "Frameworks", "Components",
         "Audio", "CoreMediaIO", "Printers", "Image Capture", "Input Methods", "Keyboard Layouts",
-    ].map { "/Library/" + $0 }
+    ].map { "/Library/" + $0 } + [HelperTrust.installedPath]
 
     public static func isNeverListed(_ path: String) -> Bool {
         systemSupport.contains { isInside(path, $0) }

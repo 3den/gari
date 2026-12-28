@@ -91,7 +91,7 @@ The state of the app between one correct password and the **owner** leaving it, 
 Code: `ScanModel.isAdmin`
 
 **Helper**:
-The executable inside the app bundle that `sudo` starts as root for **admin mode**, which answers one request per line.
+The bundled executable that runs as root for one **admin mode** session and answers one request per line.
 Code: `AdminHelper`, `HelperProcess`, `Helper`
 
 **Trash move**:
@@ -115,7 +115,7 @@ The two command-line scripts in `reference/` whose rules the app ports: a Python
 
 | When you are changing | Read | Standards and skills |
 | --- | --- | --- |
-| Building, testing, or bundling the app | [Commands](#commands) | [macos-spm-app-packaging](../../.agents/skills/macos-spm-app-packaging/SKILL.md) for the bundle script |
+| Building, testing, bundling, signing or notarizing the app | [Commands](#commands), then [Direct distribution](#direct-distribution) for a release | [macos-spm-app-packaging](../../.agents/skills/macos-spm-app-packaging/SKILL.md) |
 | The types detectors and the window share | [Components](#components), then [Interactions](#interactions) | Extend the finding contract and never rename or reshape it |
 | What a scan covers, and what it never enters or reports whole | [Scan scope](#scan-scope) | [swift-concurrency-pro](../../.agents/skills/swift-concurrency-pro/SKILL.md) |
 | How the app finds, ages, sizes, or classifies junk | [Detectors](#detectors) | [swift-concurrency-pro](../../.agents/skills/swift-concurrency-pro/SKILL.md), [swift-testing-pro](../../.agents/skills/swift-testing-pro/SKILL.md) |
@@ -137,7 +137,8 @@ The two command-line scripts in `reference/` whose rules the app ports: a Python
 | --- | --- |
 | `swift build` | Build the core library and the app |
 | `scripts/test.sh` | Run the tests, passing extra arguments to `swift test`, such as `--filter CacheDetectorTests` |
-| `scripts/bundle.sh` | Build the release app and its helper into `build/Gari.app` with the identifier `work.cleah.Gari`, sealed with an ad hoc signature |
+| `scripts/bundle.sh` | Build the ad hoc `build/Gari.app` with identifier `work.cleah.Gari` for standard and admin modes, without an installer or signing credentials |
+| `python3 scripts/test_release.py` | Exercise development builds, release preparation and notarization offline with temporary fixtures and stand-in tools |
 | `GARI_REAL_SCAN=quick scripts/test.sh --filter RealScanTests` | Scan the real disk with `quick`, `home`, `disk`, or a folder's path, print the largest findings, and check that nothing is listed twice, with `GARI_DAYS=N` for the cutoff |
 | `GARI_IN_USE=1 GARI_REAL_SCAN=quick scripts/test.sh --filter RealScanTests` | Also print the findings that the scan leaves off the list as in use |
 | `GARI_ORPHANS=1 GARI_REAL_SCAN=disk scripts/test.sh --filter RealScanTests` | Review listed and running orphan jobs with their paths, associated IDs, programs and reasons, without changing them |
@@ -156,17 +157,36 @@ Always run tests through [scripts/test.sh](../../scripts/test.sh), because plain
 
 Check anything that depends on Full Disk Access with the app from `scripts/bundle.sh`, because `swift run` and the [VS Code launch](../../.vscode/launch.json) start a bare executable with no bundle identifier and settings of its own.
 
+#### Direct distribution
+
+1. **Review before signing.** Compare the checkout, tag and advertised download separately, review the [admin helper](#admin-mode) and its four requests and stop on unresolved security blockers.
+2. **Check setup.** Use macOS 14 or later with Swift 6.2 Command Line Tools, check `security find-identity -v -p codesigning` for a valid Developer ID Application identity and `security find-identity -v -p basic` for one Developer ID Installer identity on the same team.
+3. **Ask before enrolling, creating an identity or changing Keychain.** Check [Apple’s local annual fee](https://developer.apple.com/programs/enroll/) first, then if needed use Keychain Access → Certificate Assistant to [save a signing request to disk](https://developer.apple.com/help/account/certificates/create-a-certificate-signing-request/), have the Account Holder [issue the required Developer ID certificates](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) and open the downloaded certificates on the same Mac.
+4. **Keep secrets local.** Reuse a notary profile or have the owner run `xcrun notarytool store-credentials "PROFILE"` interactively in Terminal, sharing only the profile name and public signing identity.
+5. **Prepare privately.** Run `scripts/release.sh prepare "IDENTITY"` with the full unique certificate name or its 40-digit hexadecimal fingerprint to build and verify a signed disk image under `build/` without submitting it.
+6. **Obtain explicit approval.** Give the owner the review findings, both signer names, DMG path and SHA-256, and obtain fresh approval if any byte changes.
+7. **Submit once.** Run `scripts/release.sh notarize "DMG" "SHA256" "PROFILE"` with those values to send a verified copy to Apple, wait for acceptance, staple and validate the ticket, and check the signatures and Gatekeeper before reporting the final path and new digest.
+8. **Test the final image.** Download it privately through a browser on a clean Mac or VM, check `shasum -a 256 "DMG"` and `xattr -p com.apple.quarantine "DMG"`, install and launch with default protections and synthetic data, and record macOS version, architecture and alerts before recommending distribution.
+9. **Test Admin Mode.** Confirm Gatekeeper accepts the embedded package, eject the image and exercise [Admin Mode](#admin-mode) without installing anything, including cancellation, helper exit, temporary file cleanup and relaunch in standard mode.
+
+If interrupted or still pending, use `xcrun notarytool history --keychain-profile "PROFILE"` to recover a missing ID, then `xcrun notarytool info ID --keychain-profile "PROFILE"` and `xcrun notarytool log ID --keychain-profile "PROFILE"` to investigate before any retry.
+
+After acceptance, a ticket failure can be retried on a fresh copy of the approved bytes with `xcrun stapler staple "DMG"` and `xcrun stapler validate "DMG"`, followed by the signature, Gatekeeper, final digest and clean Mac checks.
+
+Stop on rejection or a failed check, resolve the cause and review any replacement from the beginning without bypassing macOS protections.
+
 ### Components
 
 | Component | Owns | Artifacts |
 | --- | --- | --- |
 | Package | The four targets and the toolchain | [Package.swift](../../Package.swift) |
+| App packaging | Shared assembly, ad hoc development builds and the two release commands | [bundle.sh](../../scripts/bundle.sh), [release.sh](../../scripts/release.sh), [test_release.py](../../scripts/test_release.py) |
 | Finding contract | The types that detectors, the window, and the planned features share | [Finding.swift](../../Sources/GariCore/Finding.swift), [ScanOptions.swift](../../Sources/GariCore/ScanOptions.swift), [DisplayPath.swift](../../Sources/GariCore/DisplayPath.swift) |
 | Scan engine | Validating and running a scan, its events, and the folder walk | [DiskScanner.swift](../../Sources/GariCore/DiskScanner.swift), [FileWalker.swift](../../Sources/GariCore/FileWalker.swift), [FileReader.swift](../../Sources/GariCore/FileReader.swift), [ProtectedLocations.swift](../../Sources/GariCore/ProtectedLocations.swift) |
 | Detectors | Finding each category of junk from fixed location tables | [CacheDetector.swift](../../Sources/GariCore/CacheDetector.swift), [UnusedItemDetector.swift](../../Sources/GariCore/UnusedItemDetector.swift), [UnusedAppDetector.swift](../../Sources/GariCore/UnusedAppDetector.swift), [LeftoverDetector.swift](../../Sources/GariCore/LeftoverDetector.swift), [DuplicateDetector.swift](../../Sources/GariCore/DuplicateDetector.swift), [MalwareDetector.swift](../../Sources/GariCore/MalwareDetector.swift), [JunkLocations.swift](../../Sources/GariCore/JunkLocations.swift), [InstalledApps.swift](../../Sources/GariCore/InstalledApps.swift), [LaunchItem.swift](../../Sources/GariCore/LaunchItem.swift) |
 | In use | What other processes have open or run, and what launch items name | [OpenFiles.swift](../../Sources/GariCore/OpenFiles.swift) |
 | Trash move | Verifying and moving confirmed items, one result per item | [TrashMover.swift](../../Sources/GariCore/TrashMover.swift), [Trash.swift](../../Sources/GariCore/Trash.swift) |
-| Admin helper | Starting the helper through `sudo`, its requests, and what it does as root | [HelperProcess.swift](../../Sources/GariCore/HelperProcess.swift), [Helper.swift](../../Sources/GariCore/Helper.swift), [Sources/GariHelper/](../../Sources/GariHelper/) |
+| Admin helper | Verifying the app and bundled helper, starting the helper through `sudo` and handling its requests | [HelperTrust.swift](../../Sources/GariCore/HelperTrust.swift), [HelperProcess.swift](../../Sources/GariCore/HelperProcess.swift), [Helper.swift](../../Sources/GariCore/Helper.swift), [Sources/GariHelper/](../../Sources/GariHelper/), [trust tests](../../Tests/GariCoreTests/HelperTrustTests.swift) |
 | Time Machine | The exclude list, suggestions, statuses, sizes, and changes | [TimeMachine.swift](../../Sources/GariCore/TimeMachine.swift), [TmutilRunner.swift](../../Sources/GariCore/TmutilRunner.swift) |
 | App window | The SwiftUI window with its Findings and Time Machine sections, menus, and admin mode | [Sources/Gari/](../../Sources/Gari/), [ScanModel.swift](../../Sources/Gari/ScanModel.swift), [TimeMachineModel.swift](../../Sources/Gari/TimeMachineModel.swift) |
 | Tests | Tests of the core library and both models, on fixture trees with stand-ins | [Tests/GariCoreTests/](../../Tests/GariCoreTests/), [Fixture.swift](../../Tests/GariCoreTests/Fixture.swift), [FakeTrash.swift](../../Tests/GariCoreTests/FakeTrash.swift), [FakeTmutil.swift](../../Tests/GariCoreTests/FakeTmutil.swift), [FakeHelper.swift](../../Tests/GariCoreTests/FakeHelper.swift), [RealScanTests.swift](../../Tests/GariCoreTests/RealScanTests.swift), [scripts/test.sh](../../scripts/test.sh) |
@@ -175,6 +195,9 @@ Check anything that depends on Full Disk Access with the app from `scripts/bundl
 
 ### Interactions
 
+- Both builds sign the helper with hardened runtime and link its SHA-256 and build type into a read-only section of Gari before signing the app.
+- Release preparation combines arm64 and x86_64 builds, uses the development bundle assembly, signs the helper, embeds its signed installer under `Contents/Resources`, then signs the app and read-only UDZO image with secure timestamps and hardened runtime on both executables.
+- The app signature seals each helper architecture’s code hash and the installer’s SHA-256 and signer, which the release commands check together with the package’s signature, timestamp, destination, permissions and exact payload before submitting the outer image once.
 - `DiskScanner` runs every detector concurrently with one `ScanContext` and streams `ScanEvent`s to `ScanModel`, and ending the stream's consumer cancels the scan.
 - A detector reports findings and scan notes through `ScanContext`, and a new detector conforms to `Detector` and joins the default list in `DiskScanner.init`.
 - A detector that could list another's files waits for it with `ScanContext.items(reportedBy:)`, so a file's bytes count toward at most one finding, with [one exception](#known-gaps).
@@ -183,7 +206,7 @@ Check anything that depends on Full Disk Access with the app from `scripts/bundl
 - `DiskScanner.scan` reads one open-file snapshot and the launch references before the detectors start, and `ScanContext.report` uses them to leave findings in use off the list.
 - `ScanModel` passes the confirmed findings to `TrashMover.move`, gets one `MoveResult` per item, and shrinks each row with `Finding.without`.
 - `TrashMover` checks each item against `ProtectedLocations`, its scan-time `Fingerprint`, and a fresh `OpenFiles` snapshot before it calls `Trash.move`, or the helper's move for an item of a needs-admin finding.
-- `ScanModel` starts one `HelperProcess` when admin mode starts and passes it to every scan and move until admin mode ends.
+- `ScanModel` uses `HelperTrust` before showing the password field, then `HelperProcess` repeats the check and transfers a verified snapshot to a private directory for that session.
 - In admin mode, `walk`, `WalkRules.entries`, `measure`, and `readPropertyList` ask the helper for what the owner's account cannot read, and the scan and the move judge in use by the helper's open-file snapshot.
 - `TimeMachineModel` reads exclusions, statuses, sizes, and suggestions from `TimeMachine`, which changes exclusions through `TmutilRunner`, implemented by `SystemTmutil`.
 - Time Machine suggestions read `backupFolders` and `CacheLocation.standard()`, the same tables the cache detector reads.
@@ -208,6 +231,7 @@ Check anything that depends on Full Disk Access with the app from `scripts/bundl
 - **The owner chooses what a scan covers**: a scope and the number of days that sets the cutoff, so a scan can be a quick check of known junk or a full audit.
 - **The scan stays on the startup disk and out of the operating system**: it never enters another volume, `/System`, or a location under System Integrity Protection, which also keeps `/System/Volumes/Data` from counting `/Users` twice.
 - **Protected locations are never entered, or reported only by their contents**: the tables in [ProtectedLocations.swift](../../Sources/GariCore/ProtectedLocations.swift) keep system folders out, keep a finding from ever taking a whole root such as the home folder or `/Applications`, and list nothing inside a system-support folder under `/Library`, whose removal may break macOS.
+- **The private session directory and any installed copy of Gari’s helper stay protected** in scans and both move paths, leaving other vendors’ helpers subject to the usual rules.
 - **Another user's home is entered only in admin mode, and only for its cache and log locations**: `Library/Caches`, `Library/Logs`, `.cache`, and the tool caches of the cache table are read and listed there, so no personal file or backup of another account is ever listed.
 
 #### Detectors
@@ -265,6 +289,12 @@ Rules that hold for the batch:
 
 #### Admin mode
 
+- **Admin mode needs no separate installation.** Once macOS permits Gari to open, both local and release builds use the bundled helper without registering a service or opening a package.
+- **The running app determines the only allowed helper bytes.** Gari reads the build type and digest from its mapped executable, then checks a bounded snapshot of the regular, single-link helper without following any symbolic link.
+- **Signing checks fail closed.** Security.framework checks both identifiers, signatures and hardened runtime, with Developer ID releases also requiring the same team and the sealed code hash for each architecture.
+- **An ordinary account cannot replace the executable through launch.** Gari checks the root-owned ancestors of `/private/var/db` and the directory itself for links, write access, extended ACLs and unsafe mounts before starting `sudo`.
+- **Only a fixed launch script runs under the system shell.** Gari sends the password once on `sudo`’s explicit prompt and sends the verified bytes only after the script signals readiness, keeping app paths and user input out of the command.
+- **The helper runs from a fresh private directory.** The script rechecks the staged bytes against the pinned digest before making them executable and removes the file and directory when the helper exits or setup fails.
 - **One password starts one helper for the whole of admin mode**: `sudo` starts the helper when the owner enters admin mode, and it runs until the owner leaves admin mode, the app quits, or it exits, so no action asks for the password again.
 - **The helper is a separate executable that answers four requests**: walk a folder's metadata under the walk rules, read one property list under the size cap, take the open-file snapshot, and move one path into the owner's `~/.Trash` after checking its device and inode, because the app itself never runs as root.
 - **The helper keeps every rule of the scan and the Trash move**: it enters no never-entered location but another user's cache and log locations, follows no link, reads no file contents but a property list, and never overwrites anything in the Trash.
@@ -310,9 +340,11 @@ The reference scripts and every implementation keep these rules:
 - **An access time can be old although the file is in use.** macOS refreshes it when a file is run or memory-mapped, but an ordinary read refreshes it only when it is older than the modification time. A file that is read daily and never edited can therefore be listed as unused, with a reason that says it was not opened. Start at `walk` in `FileWalker.swift`.
 - **Findings that share a hard-linked file can trade its bytes.** They go to the finding that is read first, so a size can differ from scan to scan, and a small finding can drop below its minimum. Start at `HardLinks` in `FileWalker.swift`.
 - **The first scan after a restart is slow.** A Quick scan of a Mac with 64 GB of developer caches takes 90 seconds on a cold disk cache and 5 to 10 seconds when repeated. The time goes to reading folder metadata from disk.
-- **The helper can be swapped before admin mode starts.** The helper file is as writable by the owner's account as the app itself, so a program that runs as the owner could replace it before the next entry to admin mode, and `sudo` would then run that program as root. Start at `HelperProcess.start`.
+- **Ad hoc signing cannot verify a publisher.** The launch checks presume a genuine running app and [Gatekeeper](https://support.apple.com/en-us/102445) can block a downloaded copy before it opens.
+- **A forced shutdown can leave a private helper copy.** `HelperProcess` cannot clean up after an uncatchable kill or power loss and never reuses a staging directory.
+- **A clean Mac test remains open.** Local checks use stand-ins for authorization, while [release verification](../prompts/05-sign-and-notarize-gari.md) still needs a real Developer ID build and an owner-authorized session.
 - **An item moved as administrator has no Put Back.** The helper renames it into `~/.Trash` and records no original location, so the owner restores it by dragging it out of the Trash, which asks for the password. Start at `Helper.move`.
-- **Full Disk Access does not survive a rebuild.** `scripts/bundle.sh` seals the app with an ad hoc signature, which changes with every build, so macOS asks for the grant again. A stable signing identity, on the [Roadmap](#roadmap), fixes this.
+- **Full Disk Access can be lost on a development rebuild.** The ad hoc signature from `scripts/bundle.sh` changes with the build, and retention across Developer ID updates remains unverified.
 - **The app's views have no automated check.** The tests cover the core library, `ScanModel`, and `TimeMachineModel`. The layout, the tables, the menus, the folder picker, the password sheets, the Admin Mode button, the Trash sheet, Reveal in Finder, and Open Trash are verified by hand.
 - **The Reason column runs past the window's right edge.** At the default window size the findings table's last column is cut off. Its text shows in full by scrolling, by widening the window, or on hover. Start at `FindingsTable`.
 - **Two Scan menu shortcuts can stay off.** Cancel Scan and Reveal in Finder keep the enabled state of the last time the menu was opened, so Command-period and Shift-Command-R can do nothing until it is. Seen with key events posted inside the app. The Cancel button and the context menu are not affected. Start at `ScanMenuItems`.
@@ -324,5 +356,5 @@ The reference scripts and every implementation keep these rules:
 
 ## Roadmap
 
-- Sign, notarize, and distribute the app with a stable identity, so that Full Disk Access survives an update.
+- Verify a [signed and notarized release](../prompts/05-sign-and-notarize-gari.md) and one-password Admin Mode on a clean Mac before distribution, and check Full Disk Access across updates.
 - Guide the owner through granting Full Disk Access.

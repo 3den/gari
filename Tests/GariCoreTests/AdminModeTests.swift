@@ -28,6 +28,7 @@ struct AdminModeTests {
                 echo start >> "$0.starts"
                 env > "$0.environment"
                 echo $$ > "$0.pid"
+                printf '%s' "$4" >&2
                 IFS= read -r password
                 printf '%s\\n' "$password" >> "$0.input"
                 if [ "$password" != secret ]; then
@@ -36,6 +37,8 @@ struct AdminModeTests {
                   echo 'sudo: 1 incorrect password attempt' >&2
                   exit 1
                 fi
+                printf 'Gari transfer:' >&2
+                /usr/bin/head -c 3 >> "$0.bytes"
                 echo ready
                 while IFS= read -r request; do
                   printf '%s\\n' "$request" >> "$0.input"
@@ -50,15 +53,15 @@ struct AdminModeTests {
         }
     }
 
-    private var helperPath: String { "/Applications/Gari.app/Contents/MacOS/GariHelper" }
+    nonisolated private static let sample = HelperTrust.Snapshot(bytes: Data("abc".utf8),
+                                                    digest: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
 
     private func model(_ detectors: [any Detector] = []) throws -> ScanModel {
         let sudo = try standIn
-        let helper = URL(filePath: helperPath)
         return ScanModel(
             scanner: fixture.scanner(detectors), mover: TrashMover(trash: trash, home: fixture.url(""), app: nil, openFiles: { OpenFiles() }),
-            defaults: defaults,
-            startHelper: { password, onExit in await HelperProcess.start(password: password, sudo: sudo, helper: helper, onExit: onExit) })
+            defaults: defaults, checkHelper: { .ready },
+            startHelper: { password, onExit in await HelperProcess.start(password: password, sudo: sudo, snapshot: { Self.sample }, onExit: onExit) })
     }
 
     private func recorded(_ name: String) -> String? {
@@ -77,6 +80,7 @@ struct AdminModeTests {
 
         model.showAdminSheet()
         #expect(model.isShowingAdminSheet)
+        await model.adminTask?.value
         model.enterAdmin(password: "secret")
         await model.adminTask?.value
 
@@ -100,6 +104,8 @@ struct AdminModeTests {
         try await wait { self.recorded("ended") != nil }
 
         // The helper can end on its own.
+        model.showAdminSheet()
+        await model.adminTask?.value
         model.enterAdmin(password: "secret")
         await model.adminTask?.value
         #expect(model.isAdmin)
@@ -108,6 +114,8 @@ struct AdminModeTests {
         try await wait { model.isAdmin == false }
 
         // Nothing is remembered across launches.
+        model.showAdminSheet()
+        await model.adminTask?.value
         model.enterAdmin(password: "secret")
         await model.adminTask?.value
         #expect(model.isAdmin)
@@ -122,6 +130,7 @@ struct AdminModeTests {
         let model = try model()
 
         model.showAdminSheet()
+        await model.adminTask?.value
         model.enterAdmin(password: "wrong")
         await model.adminTask?.value
         #expect(model.isAdmin == false)
@@ -165,6 +174,8 @@ struct AdminModeTests {
                             reason: "", detector: "fixed", needsAdmin: true)
         let model = try model([AdminFixedDetector(findings: [admin]), UnusedItemDetector(junkFolders: [], cacheLocations: [])])
 
+        model.showAdminSheet()
+        await model.adminTask?.value
         model.enterAdmin(password: "secret")
         await model.adminTask?.value
         #expect(model.isAdmin)
@@ -178,8 +189,12 @@ struct AdminModeTests {
         await model.moveTask?.value
 
         #expect(recorded("starts") == "start\n", "no second command")
-        let expected = ["-k", "-S", "-p", "", "--", helperPath]
-        #expect(recorded("arguments") == expected.map { $0 + "\0" }.joined())
+        let arguments = try #require(recorded("arguments")).split(separator: "\0").map(String.init)
+        #expect(arguments.count == 12)
+        #expect(Array(arguments.prefix(8)) == ["-k", "-S", "-p", "Gari password:", "--", "/bin/sh", "-p", "-c"])
+        #expect(Array(arguments.suffix(3)) == ["Gari", "3", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"])
+        #expect(arguments.contains { $0.contains("secret") || $0.contains(file) } == false)
+        #expect(recorded("bytes") == "abc")
         let input = try #require(recorded("input")).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         #expect(input.first == "secret")
         #expect(input.dropFirst().filter { $0.contains("secret") }.isEmpty, "no second password")
@@ -200,5 +215,101 @@ struct AdminFixedDetector: Detector {
 
     func scan(_ context: ScanContext) async {
         for finding in findings { context.report(finding) }
+    }
+}
+
+extension AdminModeTests {
+    @Test func failedTrustLeavesStandardMode() async throws {
+        let sudo = try standIn
+        let model = ScanModel(defaults: defaults, checkHelper: { .ready }, startHelper: { password, onExit in
+            await HelperProcess.start(password: password, sudo: sudo, snapshot: { nil }, onExit: onExit)
+        })
+        model.showAdminSheet()
+        await model.adminTask?.value
+        #expect(model.adminTrust == .ready)
+        model.enterAdmin(password: "secret")
+        await model.adminTask?.value
+        #expect(model.isAdmin == false)
+        guard case .unavailable = model.adminTrust else { Issue.record("Expected trust refusal"); return }
+        #expect(recorded("starts") == nil)
+        #expect(recorded("input") == nil)
+    }
+
+    @Test func exitDuringStartKeepsStandardMode() async throws {
+        let helper = FakeHelper(home: fixture.root)
+        let model = ScanModel(defaults: defaults, checkHelper: { .ready }, startHelper: { _, onExit in
+            onExit()
+            await Task { @MainActor in }.value
+            return .started(helper)
+        })
+        model.showAdminSheet()
+        await model.adminTask?.value
+        model.enterAdmin(password: "secret")
+        await model.adminTask?.value
+        #expect(model.isAdmin == false)
+        #expect(model.isEnteringAdmin == false)
+        #expect(model.adminFailure?.isEmpty == false)
+    }
+
+    @Test func failedLaunchNeverFallsBack() async throws {
+        let sudo = try standIn
+        try Data("#!/bin/sh\necho start >> \"$0.starts\"\nprintf '%s' \"$4\" >&2\nIFS= read -r p\nexit 1\n".utf8).write(to: sudo)
+        let model = ScanModel(defaults: defaults, checkHelper: { .ready }, startHelper: { password, onExit in
+            await HelperProcess.start(password: password, sudo: sudo, snapshot: { Self.sample }, onExit: onExit)
+        })
+        model.showAdminSheet()
+        await model.adminTask?.value
+        model.enterAdmin(password: "secret")
+        await model.adminTask?.value
+        #expect(model.isAdmin == false)
+        #expect(model.adminFailure?.isEmpty == false)
+        #expect(recorded("starts") == "start\n")
+    }
+
+    @Test func adminEntryNeedsNoSetup() async throws {
+        var selections = [[URL]]()
+        let model = ScanModel(defaults: defaults, showInFinder: { selections.append($0) }, checkHelper: { .ready })
+        #expect(model.adminTask == nil)
+        #expect(model.isShowingAdminSheet == false)
+        for _ in 0..<2 {
+            model.showAdminSheet()
+            #expect(model.adminTrust == nil)
+            await model.adminTask?.value
+            #expect(model.adminTrust == .ready)
+            #expect(model.isAdmin == false)
+            #expect(selections.isEmpty)
+            model.closeAdminSheet()
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func noPasswordPromptRefusesEntry() async throws {
+        let model = try model()
+        try Data("#!/bin/sh\nprintf 'Gari transfer:' >&2\n/bin/cat > \"$0.input\"\n".utf8).write(to: fixture.url("sudo"))
+        model.showAdminSheet()
+        await model.adminTask?.value
+        model.enterAdmin(password: "secret")
+        await model.adminTask?.value
+        #expect(model.isAdmin == false)
+        #expect(model.adminFailure?.isEmpty == false)
+        #expect(recorded("input") == "")
+    }
+
+    @Test func cancelledTrustCheckCannotReopenTheSheet() async throws {
+        let (stream, continuation) = AsyncStream<HelperTrust>.makeStream()
+        let model = ScanModel(defaults: defaults, checkHelper: {
+            for await answer in stream { return answer }
+            return .ready
+        })
+        model.showAdminSheet()
+        let check = model.adminTask
+        #expect(model.adminTrust == nil)
+        model.closeAdminSheet()
+        continuation.yield(.ready)
+        continuation.finish()
+        await check?.value
+        #expect(model.isShowingAdminSheet == false)
+        #expect(model.adminTrust == nil)
+        #expect(model.isAdmin == false)
     }
 }

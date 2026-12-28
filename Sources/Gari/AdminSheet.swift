@@ -1,7 +1,7 @@
 import GariCore
 import SwiftUI
 
-/// In standard mode, the warning and the password that start admin mode. In admin mode, the way out.
+/// Ask for a password only after verifying the bundled helper.
 struct AdminSheet: View {
     let model: ScanModel
     @State private var password = ""
@@ -21,7 +21,7 @@ struct AdminSheet: View {
                     Button("Leave Admin Mode", action: model.leaveAdmin)
                         .keyboardShortcut(.defaultAction)
                 }
-            } else {
+            } else if model.adminTrust == .ready {
                 Text("Enter Admin Mode?")
                     .font(.headline)
                 Label("Gari can then read, and move to your Trash, what other accounts and macOS own. Removing such an item can stop software working for every account on this Mac.",
@@ -30,6 +30,8 @@ struct AdminSheet: View {
                     .foregroundStyle(.secondary)
                 SecureField("Password", text: $password)
                     .focused($isPasswordFocused)
+                    .onAppear { isPasswordFocused = true }
+                    .disabled(model.isEnteringAdmin)
                     // Return in the field does not reach the default button.
                     .onSubmit(enter)
                 if model.isWrongAdminPassword {
@@ -51,13 +53,14 @@ struct AdminSheet: View {
                         .keyboardShortcut(.defaultAction)
                         .disabled(password.isEmpty || model.isEnteringAdmin)
                 }
+            } else {
+                verification
             }
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(20)
         .frame(width: 460)
         .interactiveDismissDisabled(model.isEnteringAdmin)
-        .onAppear { isPasswordFocused = true }
         .onChange(of: model.isWrongAdminPassword) {
             guard model.isWrongAdminPassword else { return }
             password = ""
@@ -65,7 +68,29 @@ struct AdminSheet: View {
         }
     }
 
+    @ViewBuilder private var verification: some View {
+        switch model.adminTrust {
+        case .unavailable(let reason):
+            Label("Admin Mode Unavailable", systemImage: "exclamationmark.triangle").font(.headline)
+            Text(reason)
+        case nil:
+            ProgressView("Checking the admin helper…").controlSize(.small)
+        case .ready:
+            EmptyView()
+        }
+        HStack {
+            Spacer()
+            Button("Cancel", role: .cancel, action: model.closeAdminSheet)
+                .keyboardShortcut(.cancelAction)
+            if model.adminTrust != nil {
+                Button("Check Again", action: model.checkAdminHelper)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+
     private func enter() {
         model.enterAdmin(password: password)
+        password = ""
     }
 }

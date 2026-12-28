@@ -83,4 +83,27 @@ struct ProtectedLocationsTests {
             #expect(ProtectedLocations.isNeverListed("/Library/" + name + "/Foo"))
         }
     }
+    @Test func installedHelperIsProtected() async throws {
+        let fixture = try Fixture()
+        let installed = "/Library/PrivilegedHelperTools/work.cleah.Gari.helper"
+        let other = "/Library/PrivilegedHelperTools/com.example.helper"
+        let detector = AdminFixedDetector(findings: [finding(installed, size: 100), finding(other, size: 200)])
+        let scan = try await fixture.scanner([detector]).run(ScanOptions())
+        #expect(scan.findings.map(\.id) == ["stub:" + other])
+        let mover = TrashMover()
+        #expect(mover.isProtected(installed))
+        #expect(mover.isProtected(installed, asAdministrator: true))
+        #expect(mover.isProtected(other) == false)
+        let helper = Helper(home: fixture.root)
+        let staged = "/private/var/db/Gari.XYZ/GariHelper"
+        #expect(protected.covers(staged))
+        #expect(mover.isProtected(staged))
+        #expect(mover.isProtected(staged, asAdministrator: true))
+        guard case .failed(let stagedError) = await helper.answer(.move(path: staged, device: -1, inode: 0))
+        else { Issue.record("Expected staged helper refusal"); return }
+        #expect(stagedError == EPERM)
+        guard case .failed(let error) = await helper.answer(.move(path: installed, device: -1, inode: 0))
+        else { Issue.record("Expected helper refusal"); return }
+        #expect(error == EPERM)
+    }
 }

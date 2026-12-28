@@ -1,33 +1,22 @@
 #!/bin/zsh
-# Assembles build/Gari.app from the release build.
+# Release preparation shares bundle assembly and the final link.
 set -euo pipefail
-cd "${0:A:h}/.."
 
-name="Gari"
-identifier="work.cleah.Gari"
-app="build/$name.app"
+assemble_bundle() {
+    local app=$1 bin=$2 iconset=$3 name=Gari identifier=work.cleah.Gari size icon
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+    cp LICENSE BRANDING.md "$app/Contents/Resources/"
+    cp "$bin/GariHelper" "$app/Contents/MacOS/GariHelper"
 
-swift build -c release --product Gari
-swift build -c release --product GariHelper
-bin="$(swift build -c release --show-bin-path)"
+    mkdir -p "$iconset"
+    for size in 16 32 128 256 512; do
+        icon="$iconset/icon_${size}x${size}"
+        sips -Z "$size" Resources/AppIcon.png --out "$icon.png" >/dev/null
+        sips -Z "$((size * 2))" Resources/AppIcon.png --out "$icon@2x.png" >/dev/null
+    done
+    iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 
-rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp LICENSE BRANDING.md "$app/Contents/Resources/"
-cp "$bin/Gari" "$app/Contents/MacOS/Gari"
-# Admin mode starts the helper beside the app's executable through sudo.
-cp "$bin/GariHelper" "$app/Contents/MacOS/GariHelper"
-
-iconset="build/AppIcon.iconset"
-mkdir -p "$iconset"
-for size in 16 32 128 256 512; do
-    icon="$iconset/icon_${size}x${size}"
-    sips -Z "$size" Resources/AppIcon.png --out "$icon.png" >/dev/null
-    sips -Z "$((size * 2))" Resources/AppIcon.png --out "$icon@2x.png" >/dev/null
-done
-iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
-
-cat > "$app/Contents/Info.plist" <<PLIST
+    cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -49,9 +38,33 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+}
 
-# An ad hoc signature needs no certificate. It seals Info.plist, so macOS knows the app by its identifier.
-# The helper is signed first, so that the app's signature seals it too.
-codesign --force --sign - --identifier "$identifier.helper" "$app/Contents/MacOS/GariHelper"
-codesign --force --sign - --identifier "$identifier" "$app"
-echo "Built $app"
+# Bind the signed helper to the running executable. A fresh linker argument forces SwiftPM to relink on updates.
+link_app() {
+    local app=$1 kind=$2 binding hash
+    shift 2
+    hash=$(shasum -a 256 < "$app/Contents/MacOS/GariHelper" | cut -d' ' -f1)
+    [[ $hash =~ '^[a-f0-9]{64}$' ]] || return 1
+    binding=$(mktemp "$PWD/build/helper.XXXXXXXX")
+    printf '%s:%s' "$kind" "$hash" > "$binding"
+    swift build -c release --product Gari "$@" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __gari_helper -Xlinker "$binding"
+    rm -f "$binding"
+}
+
+if [[ $ZSH_EVAL_CONTEXT == toplevel ]]; then
+    cd "${0:A:h}/.."
+    swift build -c release --product GariHelper
+    app=build/Gari.app
+    rm -rf "$app"
+    bin=$(swift build -c release --show-bin-path)
+    assemble_bundle "$app" "$bin" build/AppIcon.iconset
+
+    # Development stays ad hoc, including machines with a release identity.
+    codesign --force --sign - --options runtime --identifier work.cleah.Gari.helper "$app/Contents/MacOS/GariHelper"
+    link_app "$app" local
+    cp "$bin/Gari" "$app/Contents/MacOS/Gari"
+    codesign --force --sign - --options runtime --identifier work.cleah.Gari "$app"
+    codesign --verify --strict --deep "$app"
+    echo "Built $app"
+fi

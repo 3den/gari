@@ -56,7 +56,9 @@ final class ScanModel {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let showInFinder: ([URL]) -> Void
     @ObservationIgnored private let showTrash: () -> Void
-    @ObservationIgnored private let startHelper: @Sendable (_ password: String, _ onExit: @escaping @Sendable () -> Void) async -> HelperStart
+    @ObservationIgnored private let checkHelper: @Sendable () async -> HelperTrust
+    typealias StartHelper = @Sendable (_ password: String, _ onExit: @escaping @Sendable () -> Void) async -> HelperStart
+    @ObservationIgnored private let startHelper: StartHelper?
 
     private enum Key {
         static let scope = "scope"
@@ -67,14 +69,14 @@ final class ScanModel {
     init(scanner: DiskScanner = DiskScanner(), mover: TrashMover = TrashMover(), defaults: UserDefaults = .standard,
          showInFinder: @escaping ([URL]) -> Void = { NSWorkspace.shared.activateFileViewerSelecting($0) },
          showTrash: @escaping () -> Void = { NSWorkspace.shared.open(URL.trashDirectory) },
-         startHelper: @escaping @Sendable (_ password: String, _ onExit: @escaping @Sendable () -> Void) async -> HelperStart = {
-             await HelperProcess.start(password: $0, onExit: $1)
-         }) {
+         checkHelper: @escaping @Sendable () async -> HelperTrust = HelperTrust.check,
+         startHelper: StartHelper? = nil) {
         self.scanner = scanner
         self.mover = mover
         self.defaults = defaults
         self.showInFinder = showInFinder
         self.showTrash = showTrash
+        self.checkHelper = checkHelper
         self.startHelper = startHelper
         scope = defaults.string(forKey: Key.scope).flatMap(ScopeChoice.init) ?? .quick
         folders = (defaults.stringArray(forKey: Key.folders) ?? []).map { URL(filePath: $0, directoryHint: .isDirectory) }
@@ -249,13 +251,20 @@ final class ScanModel {
     /// The helper that reads and moves as administrator. Nil in standard mode.
     private(set) var helper: (any AdminHelper)?
     var isAdmin: Bool { helper != nil }
-    /// The Admin Mode sheet: the warning and the password in standard mode, Leave Admin Mode in admin mode.
-    var isShowingAdminSheet = false
+    var isShowingAdminSheet = false {
+        didSet {
+            if !isShowingAdminSheet {
+                adminTask?.cancel()
+                adminTrust = nil
+            }
+        }
+    }
+    private(set) var adminTrust: HelperTrust?
     private(set) var isEnteringAdmin = false
     private(set) var isWrongAdminPassword = false
     /// Why the helper did not start, other than a wrong password.
     private(set) var adminFailure: String?
-    /// The start of the helper. Tests await it.
+    /// The current trust check or helper launch. Tests await it.
     @ObservationIgnored private(set) var adminTask: Task<Void, Never>?
     /// Counts the entries to admin mode, so that a helper that ends late cannot end a later one.
     @ObservationIgnored private var adminSession = 0
@@ -270,6 +279,18 @@ final class ScanModel {
         isWrongAdminPassword = false
         adminFailure = nil
         isShowingAdminSheet = true
+        if !isAdmin { checkAdminHelper() }
+    }
+
+    func checkAdminHelper() {
+        guard isShowingAdminSheet, !isAdmin, !isEnteringAdmin else { return }
+        adminTask?.cancel()
+        adminTrust = nil
+        adminTask = Task {
+            let trust = await checkHelper()
+            guard !Task.isCancelled, isShowingAdminSheet else { return }
+            adminTrust = trust
+        }
     }
 
     func closeAdminSheet() {
@@ -278,25 +299,35 @@ final class ScanModel {
 
     /// Starts the helper with the password, which goes to `sudo` and is not kept here.
     func enterAdmin(password: String) {
-        guard !isAdmin, !isEnteringAdmin, canChangeAdminMode, !password.isEmpty else { return }
+        // Only model tests with an injected launcher can enter without opening the sheet.
+        guard !isAdmin, !isEnteringAdmin, canChangeAdminMode, !password.isEmpty,
+              isShowingAdminSheet ? adminTrust == .ready : startHelper != nil else { return }
         isEnteringAdmin = true
         isWrongAdminPassword = false
         adminFailure = nil
         adminSession += 1
         let session = adminSession
         adminTask = Task {
-            let start = await startHelper(password) { [weak self] in
+            let launch = startHelper ?? HelperProcess.start(password:onExit:)
+            let start = await launch(password) { [weak self] in
                 Task { @MainActor in self?.helperEnded(session) }
             }
             isEnteringAdmin = false
             switch start {
             case .started(let helper):
+                guard !Task.isCancelled else {
+                    helper.stop()
+                    adminFailure = "The helper exited during startup."
+                    return
+                }
                 self.helper = helper
                 isShowingAdminSheet = false
             case .wrongPassword:
                 isWrongAdminPassword = true
+            case .untrusted(let trust):
+                adminTrust = trust
             case .failed(let message):
-                adminFailure = message
+                adminFailure = message.isEmpty ? "The helper did not start." : message
             }
         }
     }
@@ -309,8 +340,12 @@ final class ScanModel {
 
     /// Standard mode again: what only admin mode can move is unchecked.
     private func helperEnded(_ session: Int? = nil) {
-        guard isAdmin, session.map({ $0 == adminSession }) ?? true else { return }
+        guard session.map({ $0 == adminSession }) ?? true else { return }
+        // The helper can exit after sending ready but before the launch task resumes on the main actor.
+        if isEnteringAdmin { adminTask?.cancel() }
+        guard isAdmin else { return }
         helper = nil
+        isShowingAdminSheet = false
         checked.subtract(rows.filter(\.finding.needsAdmin).map(\.id))
     }
 

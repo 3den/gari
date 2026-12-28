@@ -1,8 +1,8 @@
 import Foundation
-import os
 
 public enum HelperStart: Sendable {
     case started(any AdminHelper)
+    case untrusted(HelperTrust)
     /// `sudo` turned the password down, so the helper never ran.
     case wrongPassword
     case failed(String)
@@ -23,63 +23,99 @@ public final class HelperProcess: AdminHelper, @unchecked Sendable {
         self.output = output
     }
 
-    /// Starts `sudo` without a shell, with the helper as its only argument, and writes the password to its standard input
-    /// once. `onExit` hears when the helper ends, whatever the reason. Tests pass a stand-in for `sudo`.
     public static func start(
-        password: String, sudo: URL = URL(filePath: "/usr/bin/sudo"),
-        helper: URL = Bundle.main.executableURL?.deletingLastPathComponent().appending(path: "GariHelper") ?? URL(filePath: "/"),
+        password: String, onExit: @escaping @Sendable () -> Void
+    ) async -> HelperStart {
+        await start(password: password, sudo: URL(filePath: "/usr/bin/sudo"), onExit: onExit)
+    }
+
+    @concurrent static func start(
+        password: String, sudo: URL, snapshot: @Sendable () -> HelperTrust.Snapshot? = HelperTrust.snapshot,
         onExit: @escaping @Sendable () -> Void
     ) async -> HelperStart {
         guard geteuid() != 0, isUsablePassword(password) else { return .failed("") }
+        guard let helper = snapshot() else { return .untrusted(.refusal) }
+        guard !Task.isCancelled else { return .failed("") }
         return await withCheckedContinuation { continuation in
-            // Starting waits for `sudo`, which must not hold a thread of the concurrency pool.
+            // Starting waits for sudo, which must not hold a thread of the concurrency pool.
             DispatchQueue.global().async {
                 continuation.resume(returning: launch(password: password, sudo: sudo, helper: helper, onExit: onExit))
             }
         }
     }
 
-    private static func launch(password: String, sudo: URL, helper: URL, onExit: @escaping @Sendable () -> Void) -> HelperStart {
+    // Only the byte count and SHA-256 are arguments. No app path, file name or request becomes shell input.
+    static let bootstrap = #"""
+        set -eu
+        umask 077
+        cd /
+        dir=$(/usr/bin/mktemp -d /private/var/db/Gari.XXXXXXXX)
+        trap '/bin/rm -f "$dir/GariHelper"; /bin/rmdir "$dir"' EXIT
+        trap 'exit 1' HUP INT TERM
+        printf 'Gari transfer:' >&2
+        /bin/dd iflag=fullblock bs="$1" count=1 > "$dir/GariHelper"
+        hash=$(/usr/bin/openssl dgst -sha256 -r < "$dir/GariHelper")
+        [ "${hash%% *}" = "$2" ]
+        /bin/chmod 500 "$dir/GariHelper"
+        "$dir/GariHelper"
+        """#
+
+    private static func launch(password: String, sudo: URL, helper: HelperTrust.Snapshot,
+                               onExit: @escaping @Sendable () -> Void) -> HelperStart {
         let process = Process()
         let (input, output, errors) = (Pipe(), Pipe(), Pipe())
+        let prompt = "Gari password:"
         process.executableURL = sudo
-        // -k keeps no password for later, -S reads it from standard input, and nothing after -- is an option of sudo.
-        process.arguments = ["-k", "-S", "-p", "", "--", helper.path(percentEncoded: false)]
+        process.currentDirectoryURL = URL(filePath: "/")
+        process.arguments = ["-k", "-S", "-p", prompt, "--", "/bin/sh", "-p", "-c", bootstrap,
+                             "Gari", String(helper.bytes.count), helper.digest]
         process.environment = ["LC_ALL": "C"]
         process.standardInput = input
         process.standardOutput = output
         process.standardError = errors
-        // A helper that exits must not end the app with SIGPIPE on the next request.
-        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        let writer = input.fileHandleForWriting
+        guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { return .failed("") }
         do {
             try process.run()
         } catch {
             return .failed(error.localizedDescription)
         }
-        try? input.fileHandleForWriting.write(contentsOf: Data((password + "\n").utf8))
 
-        // After a wrong password `sudo` reads the next line as another try, so its input is closed then.
-        let written = OSAllocatedUnfairLock(initialState: Data())
-        let drained = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
-            while case let chunk = errors.fileHandleForReading.availableData, !chunk.isEmpty {
-                let text = written.withLock { $0 += chunk; return String(decoding: $0, as: UTF8.self) }
-                if text.contains("Sorry, try again.") { try? input.fileHandleForWriting.close() }
+        // A passwordless sudo must never pass the password to the bootstrap. A retry must never receive executable bytes.
+        let diagnostics = errors.fileHandleForReading
+        var error = ""
+        var sent = false
+        while error.utf8.count < 4096 {
+            var descriptor = pollfd(fd: diagnostics.fileDescriptor, events: Int16(POLLIN), revents: 0)
+            guard poll(&descriptor, 1, 30_000) > 0 else { break }
+            let chunk = diagnostics.availableData
+            guard !chunk.isEmpty else { break }
+            error += String(decoding: chunk, as: UTF8.self)
+            if error.contains("Sorry, try again.") || error.contains("incorrect password attempt") ||
+                (sent && error.contains(prompt)) {
+                try? writer.close()
+                return .wrongPassword
             }
-            drained.signal()
+            if error.hasSuffix("Gari transfer:") {
+                guard sent, (try? writer.write(contentsOf: helper.bytes)) != nil else { break }
+                DispatchQueue.global().async {
+                    while !diagnostics.availableData.isEmpty {}
+                }
+                let reader = LineReader(output.fileHandleForReading)
+                guard reader.next() == Data("ready".utf8) else { break }
+                process.terminationHandler = { _ in onExit() }
+                if !process.isRunning { onExit() }
+                return .started(HelperProcess(process: process, input: writer, output: reader))
+            }
+            if error == prompt || error.hasSuffix("\n" + prompt) {
+                guard (try? writer.write(contentsOf: Data((password + "\n").utf8))) != nil else { break }
+                sent = true
+                error = ""
+            }
         }
-
-        let reader = LineReader(output.fileHandleForReading)
-        if reader.next() == Data("ready".utf8) {
-            process.terminationHandler = { _ in onExit() }
-            if !process.isRunning { onExit() }
-            return .started(HelperProcess(process: process, input: input.fileHandleForWriting, output: reader))
-        }
-        try? input.fileHandleForWriting.close()
+        try? writer.close()
         process.waitUntilExit()
-        drained.wait()
-        let result = CommandResult(status: process.terminationStatus, output: written.withLock { String(decoding: $0, as: UTF8.self) })
-        return result.isWrongPassword ? .wrongPassword : .failed(result.output)
+        return .failed("The admin helper did not start.")
     }
 
     public func send(_ request: HelperRequest) -> HelperResponse? {
