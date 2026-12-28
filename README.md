@@ -6,7 +6,7 @@ Nothing is selected by default. Choose what to remove, then confirm the move to 
 
 ## Download
 
-[Download Gari 0.1.0 for macOS](https://github.com/3den/gari/releases/download/v0.1.0/Gari-0.1.0-macOS.dmg) (DMG, 7.8 MB). Requires macOS 14 or later on Apple silicon or Intel.
+[Download Gari 0.1.1 for macOS](https://github.com/3den/gari/raw/refs/heads/main/releases/Gari-0.1.1-macOS.dmg) (DMG, 5.8 MB). Requires macOS 14 or later on Apple silicon or Intel.
 
 Open the DMG, drag Gari to Applications, then eject the disk image.
 
