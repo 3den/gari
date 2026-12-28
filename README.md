@@ -14,8 +14,6 @@ Install with [Homebrew](https://github.com/3den/homebrew-tap) from Terminal.
 brew install --cask 3den/tap/gari
 ```
 
-Or [download Gari 0.1.1 for macOS](https://github.com/3den/gari/raw/refs/heads/main/releases/Gari-0.1.1-macOS.dmg) (DMG, 5.8 MB). Open the DMG, drag Gari to Applications, then eject the disk image.
-
 ## Build from source
 
 Install the Command Line Tools for Xcode with Swift 6.2 or later, then run these commands from the project folder.
