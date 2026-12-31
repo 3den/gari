@@ -6,9 +6,13 @@ Nothing is selected by default. Choose what to remove, then confirm the move to 
 
 ## Download
 
-Gari requires macOS 14 or later on Apple silicon or Intel. Apple hasn’t notarized this build, so macOS may block it from opening.
+**[Download Gari 0.1.1 for macOS](https://github.com/3den/gari/raw/refs/heads/main/releases/Gari-0.1.1-macOS-notarized.dmg)** (DMG, 6.9 MB). This build is signed with Developer ID and notarized by Apple. It requires macOS 14 or later on Apple silicon or Intel.
 
-Install with [Homebrew](https://github.com/3den/homebrew-tap) from Terminal.
+Open the DMG, drag Gari to Applications, then eject the disk image.
+
+### Homebrew
+
+The [Homebrew cask](https://github.com/3den/homebrew-tap) still installs an earlier build of 0.1.1 that Apple hasn’t notarized. macOS may block it from opening.
 
 ```sh
 brew install --cask 3den/tap/gari
