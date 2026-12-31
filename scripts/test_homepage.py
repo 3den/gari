@@ -15,9 +15,12 @@ def text(element):
 class HomepageTests(unittest.TestCase):
     def setUp(self):
         self.page = ElementTree.parse(SITE / "index.html")
+        self.main = self.page.find("body/main")
+        self.assertIsNotNone(self.main)
 
     def test_homepage_branding(self):
-        icon = self.page.find(".//header//img").get("src")
+        self.assertEqual(self.page.findtext("body/header/nav/a[@class='brand']"), "Gari")
+        icon = self.main.find(".//img[@class='icon']").get("src")
         self.assertEqual(self.page.find(".//link[@rel='icon']").get("href"), icon)
         self.assertEqual((SITE / icon).read_bytes(), (SITE.parent / "Resources/AppIcon.png").read_bytes())
 
@@ -27,7 +30,7 @@ class HomepageTests(unittest.TestCase):
             self.assertIn(token, css)
 
     def test_cleanup_overview(self):
-        intro = text(self.page.find(".//main/section"))
+        intro = text(self.main.find("section"))
         for term in ("Gari", "open-source", "Mac", "cleanup", "View source", "Download for Mac"):
             self.assertIn(term, intro)
 
@@ -36,17 +39,17 @@ class HomepageTests(unittest.TestCase):
         description = findings.find(".//img").get("alt").lower()
         for term in ("duplicate", "largest first", "unchecked"):
             self.assertIn(term, description)
-        content = text(self.page.find("main"))
+        content = text(self.main)
         self.assertRegex(content, r"confirm[^.]*Trash")
         backups = text(self.page.find(".//section[@id='backups']/div"))
         for term in ("caches", "logs", "dependencies", "Time Machine", "future backups", "stay on your Mac"):
             self.assertIn(term, backups)
 
     def test_release_and_repository(self):
-        intro = text(self.page.find(".//main/section"))
+        intro = text(self.main.find("section"))
         for term in ("Gari 0.1.1", "macOS 14+", "Intel", "Apple silicon", "notarized by Apple"):
             self.assertIn(term, intro)
-        self.assertNotIn("hasn’t notarized", text(self.page.find("main")))
+        self.assertNotIn("hasn’t notarized", text(self.main))
         links = {(text(a), a.get("href")) for a in self.page.iter("a")}
         for label, path in [
             ("Download for Mac", "/raw/refs/heads/main/releases/Gari-0.1.1-macOS-notarized.dmg"),
