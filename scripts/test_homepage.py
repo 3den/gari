@@ -44,11 +44,12 @@ class HomepageTests(unittest.TestCase):
 
     def test_release_and_repository(self):
         intro = text(self.page.find(".//main/section"))
-        for term in ("0.1.0", "macOS 14+", "Intel", "Apple silicon", "notarized", "macOS may block"):
+        for term in ("Gari 0.1.1", "macOS 14+", "Intel", "Apple silicon", "notarized by Apple"):
             self.assertIn(term, intro)
+        self.assertNotIn("hasn’t notarized", text(self.page.find("main")))
         links = {(text(a), a.get("href")) for a in self.page.iter("a")}
         for label, path in [
-            ("Download for Mac", "/releases/download/v0.1.0/Gari-0.1.0-macOS.dmg"),
+            ("Download for Mac", "/raw/refs/heads/main/releases/Gari-0.1.1-macOS-notarized.dmg"),
             ("View source", ""),
             ("Build from source", "#build-from-source"),
             ("GPLv3", "/blob/main/LICENSE"),
