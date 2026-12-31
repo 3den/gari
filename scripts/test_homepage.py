@@ -38,8 +38,9 @@ class HomepageTests(unittest.TestCase):
             self.assertIn(term, description)
         content = text(self.page.find("main"))
         self.assertRegex(content, r"confirm[^.]*Trash")
-        for term in ("Time Machine", "Xcode", "DerivedData", "backups", "on disk"):
-            self.assertIn(term, content)
+        backups = text(self.page.find(".//section[@id='backups']/div"))
+        for term in ("caches", "logs", "dependencies", "Time Machine", "future backups", "stay on your Mac"):
+            self.assertIn(term, backups)
 
     def test_release_and_repository(self):
         intro = text(self.page.find(".//main/section"))

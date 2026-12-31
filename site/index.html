@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Gari — Open-source disk cleanup for Mac</title>
-  <meta name="description" content="Find duplicate files, caches and unused apps on your Mac. Review what to move to the Trash and keep rebuildable files out of Time Machine backups." />
+  <meta name="description" content="Find duplicate files, caches and unused apps on your Mac. Choose what goes to the Trash and keep junk out of Time Machine backups." />
   <link rel="icon" href="AppIcon.png" />
   <link rel="stylesheet" href="style.css" />
 </head>
@@ -70,16 +70,16 @@
 
     <section id="backups" aria-labelledby="backups-title">
       <div>
-        <h2 id="backups-title">Keep backups small</h2>
-        <p>Xcode can rebuild the files in DerivedData. Exclude that folder from backups and the files stay on disk, ready for your next build.</p>
-        <p>Gari shows what Time Machine already skips and lets you add or remove exclusions.</p>
+        <h2 id="backups-title">Keep junk out of backups</h2>
+        <p>On one Mac, skipping the Ollama models folder alone kept <strong>over 100 GB</strong> out of Time Machine backups.</p>
+        <p>With Gari, you choose which caches, logs, and downloaded dependencies to skip in future backups. The files stay on your Mac.</p>
       </div>
       <figure>
         <a href="time-machine.png" title="Enlarge the Time Machine screenshot">
           <img src="time-machine.png" width="1940" height="840" loading="lazy"
-            alt="Gari lists DerivedData and the npm cache as excluded. Homebrew, pnpm and pip caches are still backed up." />
+            alt="Gari shows three folders still being backed up and two that Time Machine skips." />
         </a>
-        <figcaption>Sample exclusions for Xcode and npm.</figcaption>
+        <figcaption>Gari shows each folder’s size and whether Time Machine backs it up.</figcaption>
       </figure>
     </section>
 
