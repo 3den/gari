@@ -114,9 +114,8 @@ svg {
   stroke-width: 2.2;
 }
 
-.release, .notice, figcaption { font-size: .88rem; }
-.release { text-wrap: balance; font-weight: 650; margin: 22px 0 4px; }
-.notice a { white-space: nowrap; }
+.release, figcaption { font-size: .88rem; }
+.release { text-wrap: balance; font-weight: 650; margin-top: 22px; }
 
 figure a {
   display: block;

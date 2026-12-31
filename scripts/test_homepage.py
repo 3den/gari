@@ -31,7 +31,8 @@ class HomepageTests(unittest.TestCase):
 
     def test_cleanup_overview(self):
         intro = text(self.main.find("section"))
-        for term in ("Gari", "open-source", "Mac", "cleanup", "View source", "Download for Mac"):
+        self.assertIn("open-source", self.page.findtext("head/title").lower())
+        for term in ("Gari", "Mac", "cleanup", "View source", "Download for Mac"):
             self.assertIn(term, intro)
 
         findings = self.page.find(".//figure")
@@ -47,9 +48,8 @@ class HomepageTests(unittest.TestCase):
 
     def test_release_and_repository(self):
         intro = text(self.main.find("section"))
-        for term in ("Gari 0.1.1", "macOS 14+", "Intel", "Apple silicon", "notarized by Apple"):
+        for term in ("Gari 0.1.1", "macOS 14+", "Intel", "Apple silicon"):
             self.assertIn(term, intro)
-        self.assertNotIn("hasn’t notarized", text(self.main))
         links = {(text(a), a.get("href")) for a in self.page.iter("a")}
         for label, path in [
             ("Download for Mac", "/raw/refs/heads/main/releases/Gari-0.1.1-macOS-notarized.dmg"),

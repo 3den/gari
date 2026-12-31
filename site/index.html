@@ -24,7 +24,7 @@
           alt="Gari’s capybara in an orange uniform sweeps away a file and a bug." />
         <div>
           <h1 id="headline">Disk cleanup <br />for <span>Mac.</span></h1>
-          <p class="intro">Gari is an open-source app that finds duplicates, caches, and unused apps. You choose what goes to the Trash.</p>
+          <p class="intro">Gari finds duplicate files, caches, and unused apps. You choose what goes to the Trash.</p>
           <div class="actions">
             <a class="download" href="https://github.com/3den/gari/raw/refs/heads/main/releases/Gari-0.1.1-macOS-notarized.dmg">
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
@@ -36,7 +36,6 @@
             </a>
           </div>
           <p class="release">Gari 0.1.1 · macOS 14+ · Apple silicon and Intel</p>
-          <p class="notice">Signed with Developer ID and notarized by Apple. <a href="#install">Installation</a></p>
         </div>
       </div>
       <figure>
@@ -44,7 +43,7 @@
           <img src="findings.png" width="2620" height="1070" fetchpriority="high"
             alt="Gari’s Findings window shows ten items, largest first, all unchecked. The 5.8 GB Workshop.mov and 2.4 GB Photos.zip in Downloads are duplicates of files in Movies and Pictures." />
         </a>
-        <figcaption>Sample scan of a home folder. Gari found a 5.8 GB copy of Workshop.mov in Downloads.</figcaption>
+        <figcaption>This sample scan found a 5.8 GB duplicate in Downloads.</figcaption>
       </figure>
     </section>
 
@@ -54,17 +53,17 @@
         <div>
           <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
           <h3>Choose where to scan</h3>
-          <p>Run a quick check for caches and logs, pick a few folders, or scan your entire startup disk. You decide how long a file must sit unused.</p>
+          <p>Check caches and logs, pick folders, or scan your whole startup disk.</p>
         </div>
         <div>
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M3 12h12M3 18h6"/></svg>
           <h3>Review the largest files first</h3>
-          <p>Filter by category or risk. Gari explains why it flagged each item and shows which copy of a duplicate file you’ll keep.</p>
+          <p>See why Gari flagged each file and which copy you’ll keep.</p>
         </div>
         <div>
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5 12 2l8 3v6q0 7-8 11-8-4-8-11ZM8.5 11.5l2.5 2.5 5-5"/></svg>
-          <h3>Choose what goes</h3>
-          <p>Nothing starts selected. Check the items you want to remove and confirm the move to the Trash. Gari skips files that are in use or have changed since the scan.</p>
+          <h3>Choose what to remove</h3>
+          <p>Select files and confirm the move to the Trash. Gari skips files that are in use or have changed since the scan.</p>
         </div>
       </div>
     </section>
@@ -72,21 +71,20 @@
     <section id="backups" aria-labelledby="backups-title">
       <div>
         <h2 id="backups-title">Keep junk out of backups</h2>
-        <p>On one Mac, skipping the Ollama models folder alone kept <strong>over 100 GB</strong> out of Time Machine backups.</p>
-        <p>With Gari, you choose which caches, logs, and downloaded dependencies to skip in future backups. The files stay on your Mac.</p>
+        <p>On one Mac, skipping Ollama models kept <strong>over 100 GB</strong> out of Time Machine backups.</p>
+        <p>Skip caches, logs, and downloaded dependencies in future backups. The files stay on your Mac.</p>
       </div>
       <figure>
         <a href="time-machine.png" title="Enlarge the Time Machine screenshot">
           <img src="time-machine.png" width="1940" height="840" loading="lazy"
             alt="Gari shows three folders still being backed up and two that Time Machine skips." />
         </a>
-        <figcaption>Gari shows each folder’s size and whether Time Machine backs it up.</figcaption>
       </figure>
     </section>
 
     <section id="install" aria-labelledby="install-title">
       <h2 id="install-title">Install Gari</h2>
-      <p>Open the downloaded DMG, drag Gari to Applications, then eject the disk image.</p>
+      <p>Open the DMG, drag Gari to Applications, then eject the disk image.</p>
       <a class="external" href="https://github.com/3den/gari#build-from-source">Build from source</a>
     </section>
   </main>
