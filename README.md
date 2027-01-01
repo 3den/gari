@@ -1,22 +1,24 @@
 # Gari
 
-Gari helps you free up space on your Mac. It finds caches, duplicate files, unused apps, and leftovers from apps you’ve removed, then lists them by size.
+[Gari](https://gari.cleah.work/) helps you free up space on your Mac. It finds caches, duplicate files, unused apps, and leftovers from apps you’ve removed, then lists them by size.
 
 Nothing is selected by default. Choose what to remove, then confirm the move to the Trash. Gari skips items that are in use or have changed since the scan.
 
 ## Download
 
-**[Download Gari 0.1.1 for macOS](https://github.com/3den/gari/raw/refs/heads/main/releases/Gari-0.1.1-macOS-notarized.dmg)** (DMG, 6.9 MB). This build is signed with Developer ID and notarized by Apple. It requires macOS 14 or later on Apple silicon or Intel.
+**[Download Gari 0.1.1 for macOS](https://github.com/3den/gari/raw/68e5a2d374d907b1ab7bca32d33c8ea24c5849ca/releases/Gari-0.1.1-macOS-notarized.dmg)** (DMG, 6.9 MB). This build is signed with Developer ID and notarized by Apple. It requires macOS 14 or later on Apple silicon or Intel.
 
 Open the DMG, drag Gari to Applications, then eject the disk image.
 
 ### Homebrew
 
-The [Homebrew cask](https://github.com/3den/homebrew-tap) still installs an earlier build of 0.1.1 that Apple hasn’t notarized. macOS may block it from opening.
+The [Homebrew cask](https://github.com/3den/homebrew-tap) installs the same notarized app as the direct download.
 
 ```sh
 brew install --cask 3den/tap/gari
 ```
+
+If you installed the earlier 0.1.1 cask, run `brew update` and then `brew upgrade --cask 3den/tap/gari` to get the notarized build.
 
 ## Build from source
 

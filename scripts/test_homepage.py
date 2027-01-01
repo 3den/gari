@@ -52,7 +52,7 @@ class HomepageTests(unittest.TestCase):
             self.assertIn(term, intro)
         links = {(text(a), a.get("href")) for a in self.page.iter("a")}
         for label, path in [
-            ("Download for Mac", "/raw/refs/heads/main/releases/Gari-0.1.1-macOS-notarized.dmg"),
+            ("Download for Mac", "/raw/68e5a2d374d907b1ab7bca32d33c8ea24c5849ca/releases/Gari-0.1.1-macOS-notarized.dmg"),
             ("View source", ""),
             ("Build from source", "#build-from-source"),
             ("GPLv3", "/blob/main/LICENSE"),
@@ -68,7 +68,10 @@ class HomepageTests(unittest.TestCase):
         self.assertIn(download, [a.get("href") for a in install.iter("a")])
         self.assertEqual(install.findtext(".//code"), "brew install --cask 3den/tap/gari")
         self.assertIsNotNone(install.find(".//a[@href='https://github.com/3den/homebrew-tap']"))
-        self.assertIn("macOS may block", text(install))
+        self.assertIn("same notarized app", text(install))
+        readme = (SITE.parent / "README.md").read_text()
+        self.assertIn(download, readme)
+        self.assertIn(install.findtext(".//code"), readme)
 
     def test_site_paths(self):
         ids = {element.get("id") for element in self.page.iter()}
