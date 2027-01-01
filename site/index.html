@@ -36,6 +36,7 @@
             </a>
           </div>
           <p class="release">Gari 0.1.1 · macOS 14+ · Apple silicon and Intel</p>
+          <a class="brew-link" href="#install">Install with Homebrew ↓</a>
         </div>
       </div>
       <figure>
@@ -84,7 +85,18 @@
 
     <section id="install" aria-labelledby="install-title">
       <h2 id="install-title">Install Gari</h2>
-      <p>Open the DMG, drag Gari to Applications, then eject the disk image.</p>
+      <div class="install-options">
+        <div>
+          <h3>Direct download</h3>
+          <p class="dmg"><a href="https://github.com/3den/gari/raw/refs/heads/main/releases/Gari-0.1.1-macOS-notarized.dmg">Download Gari 0.1.1</a> (DMG, 6.9 MB)</p>
+          <p>Open the notarized DMG, drag Gari to Applications, then eject the disk image.</p>
+        </div>
+        <div>
+          <h3>Homebrew</h3>
+          <p><code>brew install --cask 3den/tap/gari</code></p>
+          <p>The <a href="https://github.com/3den/homebrew-tap">Homebrew cask</a> installs an earlier build that Apple hasn’t notarized. macOS may block it from opening.</p>
+        </div>
+      </div>
       <a class="external" href="https://github.com/3den/gari#build-from-source">Build from source</a>
     </section>
   </main>

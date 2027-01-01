@@ -60,6 +60,16 @@ class HomepageTests(unittest.TestCase):
         ]:
             self.assertIn((label, "https://github.com/3den/gari" + path), links)
 
+    def test_install_options(self):
+        hero = self.main.find("section")
+        self.assertIsNotNone(hero.find(".//a[@href='#install']"))
+        install = self.main.find("section[@id='install']")
+        download = hero.find(".//a[@class='download']").get("href")
+        self.assertIn(download, [a.get("href") for a in install.iter("a")])
+        self.assertEqual(install.findtext(".//code"), "brew install --cask 3den/tap/gari")
+        self.assertIsNotNone(install.find(".//a[@href='https://github.com/3den/homebrew-tap']"))
+        self.assertIn("macOS may block", text(install))
+
     def test_site_paths(self):
         ids = {element.get("id") for element in self.page.iter()}
         for base in ("/gari/", "/"):

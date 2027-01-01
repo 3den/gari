@@ -116,6 +116,7 @@ svg {
 
 .release, figcaption { font-size: .88rem; }
 .release { text-wrap: balance; font-weight: 650; margin-top: 22px; }
+.brew-link { display: inline-block; margin-top: 8px; font-weight: 700; }
 
 figure a {
   display: block;
@@ -145,13 +146,30 @@ section:not(.hero) p { margin-top: 14px; }
 #backups, #install, footer { border-top: 2px solid var(--ink); }
 #backups { grid-template-columns: 1fr 1.9fr; align-items: center; }
 #install { text-align: center; text-wrap: balance; }
-#install p { max-width: 36rem; margin-inline: auto; }
-#install .external { display: inline-block; margin-top: 20px; font-weight: 700; }
+.install-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 32px;
+  margin: 24px auto 32px;
+  max-width: 60rem;
+}
+#install a { font-weight: 700; }
+.dmg { padding-block: 8px; }
+#install code {
+  display: inline-block;
+  background: var(--cream);
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: .9rem;
+  user-select: all;
+  -webkit-user-select: all;
+}
 footer { padding-block: 32px; flex-wrap: wrap; }
 footer span { margin-right: auto; }
 
 @media (max-width: 850px) {
-  .steps, #backups { grid-template-columns: 1fr; gap: 36px; }
+  .steps, #backups, .install-options { grid-template-columns: 1fr; gap: 36px; }
   .overview { flex-direction: column; text-align: center; }
   .icon { width: min(32vw, 160px); margin: 0 0 16px; }
   .actions { justify-content: center; }
